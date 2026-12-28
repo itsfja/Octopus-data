@@ -66,9 +66,15 @@ class SolarSizing(AnalysisModule):
         readings = add_slot_column(
             db.query_df(
                 "SELECT interval_start, consumption_kwh FROM readings "
-                "WHERE mpan = ? AND serial_number = ? "
+                "WHERE mpan = ? AND serial_number = ? AND direction = ? "
                 "AND interval_start >= ? AND interval_start < ?",
-                (agreement["mpan"], agreement["serial_number"], start, end),
+                (
+                    agreement["mpan"],
+                    agreement["serial_number"],
+                    agreement["direction"],
+                    start,
+                    end,
+                ),
             )
         )
         if readings.empty:

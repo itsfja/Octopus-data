@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from octopus_data.config import Settings
+from octopus_data.sources.octopus_api import OctopusApiError
 from octopus_data.storage.database import Database
 from octopus_data.sync import SyncError, run_sync, sync_all
 
@@ -20,7 +22,6 @@ ACCOUNT = {
                     "agreements": [
                         {
                             "tariff_code": "E-1R-AGILE-24-04-03-L",
-                            "product_code": "AGILE-24-04-03",
                             "valid_from": "2025-01-01T00:00:00Z",
                             "valid_to": None,
                         }
@@ -108,6 +109,28 @@ class FailingClient(StubClient):
         raise RuntimeError("api unavailable")
 
 
+class TwoMeterClient(StubClient):
+    def get_account(self, account_number: str) -> dict:
+        payload = copy.deepcopy(ACCOUNT)
+        meters = payload["properties"][0]["electricity_meter_points"][0]["meters"]
+        meters.append({"serial_number": "BADSERIAL"})
+        return payload
+
+    def iter_consumption(self, account_number, mpan, serial_number, **kwargs):
+        if serial_number == "BADSERIAL":
+            raise OctopusApiError("404 not found")
+        return super().iter_consumption(
+            account_number, mpan, serial_number, **kwargs
+        )
+
+
+class FailingRatesClient(StubClient):
+    def iter_unit_rates(self, product_code, tariff_code, **kwargs):
+        if product_code == "PROD-X":
+            raise OctopusApiError("404 not found")
+        return super().iter_unit_rates(product_code, tariff_code, **kwargs)
+
+
 @pytest.fixture
 def db(tmp_path):
     database = Database(tmp_path / "test.duckdb")
@@ -137,9 +160,9 @@ def test_first_sync_imports_all_data(db: Database) -> None:
 def test_sync_sets_high_water_marks(db: Database) -> None:
     sync_all(StubClient(), db, "A-12345678", now=NOW)
 
-    assert db.get_high_water("consumption:1234567890123:21A1234567") == datetime(
-        2026, 1, 1, 1, 0, tzinfo=timezone.utc
-    )
+    assert db.get_high_water(
+        "consumption:import:1234567890123:21A1234567"
+    ) == datetime(2026, 1, 1, 1, 0, tzinfo=timezone.utc)
     assert db.get_high_water(
         "rates:unit:AGILE-24-04-03:E-1R-AGILE-24-04-03-L"
     ) == datetime(2026, 1, 1, 0, 30, tzinfo=timezone.utc)
@@ -217,3 +240,39 @@ def test_extra_tariffs_are_synced(db: Database) -> None:
     assert result.rates == 6
     products = {row[0] for row in db.query("SELECT DISTINCT product_code FROM rates")}
     assert products == {"AGILE-24-04-03", "PROD-X"}
+
+
+def test_readings_are_tagged_with_direction(db: Database) -> None:
+    sync_all(StubClient(), db, "A-12345678", now=NOW)
+
+    assert db.query("SELECT DISTINCT direction FROM readings") == [("import",)]
+    assert db.query("SELECT DISTINCT direction FROM meter_agreements") == [
+        ("import",)
+    ]
+
+
+def test_meter_failure_does_not_abort_sync(db: Database) -> None:
+    result = sync_all(TwoMeterClient(), db, "A-12345678", now=NOW)
+
+    assert result.errors == 1
+    assert result.meter_agreements == 2
+    assert result.readings == 2
+    assert db.query("SELECT COUNT(*) FROM readings") == [(2,)]
+
+
+def test_rate_failure_does_not_abort_sync(db: Database) -> None:
+    result = sync_all(
+        FailingRatesClient(),
+        db,
+        "A-12345678",
+        now=NOW,
+        extra_tariffs=[("PROD-X", "TARIFF-X")],
+    )
+
+    assert result.errors == 1
+    assert db.query(
+        "SELECT COUNT(*) FROM rates WHERE product_code = 'AGILE-24-04-03'"
+    ) == [(3,)]
+    assert db.query(
+        "SELECT COUNT(*) FROM rates WHERE product_code = 'PROD-X'"
+    ) == [(1,)]

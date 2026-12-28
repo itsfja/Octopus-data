@@ -210,6 +210,24 @@ def test_analyse_requires_module(
     assert "name a module" in capsys.readouterr().err
 
 
+def test_sync_reports_errors(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+    monkeypatch.setenv("OCTOPUS_ACCOUNT_NUMBER", "A-12345678")
+    monkeypatch.setattr(
+        cli_module,
+        "run_sync",
+        lambda settings, **kwargs: SyncResult(1, 2, 3, errors=2),
+    )
+
+    assert main(["sync"]) == 0
+
+    out = capsys.readouterr().out
+    assert "sync complete: 1 meter agreements, 2 readings, 3 rates" in out
+    assert "2 errors" in out
+
+
 def test_report_launches_streamlit(clean_env: None, monkeypatch) -> None:
     captured = {}
 

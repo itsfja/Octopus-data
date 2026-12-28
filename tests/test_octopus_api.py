@@ -8,6 +8,8 @@ import pytest
 from octopus_data.sources.octopus_api import (
     OctopusApiError,
     OctopusClient,
+    classify_direction,
+    derive_product_code,
     extract_meter_agreements,
 )
 
@@ -26,7 +28,6 @@ ACCOUNT_PAYLOAD = {
                     "agreements": [
                         {
                             "tariff_code": "E-1R-AGILE-24-04-03-L",
-                            "product_code": "AGILE-24-04-03",
                             "valid_from": "2026-01-01T00:00:00Z",
                             "valid_to": None,
                         }
@@ -161,4 +162,48 @@ def test_extract_meter_agreements() -> None:
     assert first.tariff_code == "E-1R-AGILE-24-04-03-L"
     assert first.valid_from == datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert first.valid_to is None
+    assert first.direction == "import"
     assert {a.serial_number for a in agreements} == {"21A1234567", "21A7654321"}
+
+
+def test_derive_product_code() -> None:
+    assert derive_product_code("E-1R-AGILE-24-04-03-L") == "AGILE-24-04-03"
+    assert derive_product_code("E-1R-COSY-FIX-12M-26-09-22-G") == "COSY-FIX-12M-26-09-22"
+    assert derive_product_code("E-1R-OUTGOING-VAR-24-10-26-G") == "OUTGOING-VAR-24-10-26"
+    assert derive_product_code("E-1R-VAR-22-11-01-G") == "VAR-22-11-01"
+    assert derive_product_code(None) is None
+    assert derive_product_code("SHORT") is None
+
+
+def test_classify_direction() -> None:
+    assert classify_direction("E-1R-OUTGOING-VAR-24-10-26-G") == "export"
+    assert classify_direction("E-1R-COSY-FIX-12M-26-09-22-G") == "import"
+    assert classify_direction(None) == "import"
+
+
+def test_extract_export_agreement() -> None:
+    payload = {
+        "properties": [
+            {
+                "electricity_meter_points": [
+                    {
+                        "mpan": "1650000138002",
+                        "meters": [{"serial_number": "18P5003207"}],
+                        "agreements": [
+                            {
+                                "tariff_code": "E-1R-OUTGOING-VAR-24-10-26-G",
+                                "valid_from": "2025-12-05T00:00:00Z",
+                                "valid_to": None,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+
+    agreements = extract_meter_agreements(payload)
+
+    assert len(agreements) == 1
+    assert agreements[0].product_code == "OUTGOING-VAR-24-10-26"
+    assert agreements[0].direction == "export"

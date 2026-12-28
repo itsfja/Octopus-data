@@ -211,6 +211,14 @@ and the tariff code from the product's page on
 the dashboard Overview tab) illustrates the format, including the region
 suffix — pick the alternative that matches your region.
 
+> **Import vs export meters (solar owners):** your account has separate import
+> and export MPANs, often sharing the same physical meters. Both are synced and
+> readings are tagged `import`/`export`; the analyses use your import supply by
+> default, so exported solar never inflates your consumption. If one meter or
+> tariff endpoint fails (e.g. an old meter), the sync now skips it with a
+> warning and carries on — the summary shows an error count if anything was
+> skipped.
+
 ## Step 7 — Open the dashboard
 
 ```powershell
@@ -286,6 +294,7 @@ re-run the `pip install` line.)
 | DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |
 | PowerShell: "running scripts is disabled" | Use Command Prompt and `.venv\Scripts\activate.bat` instead (step 3). |
 | First sync is slow | Normal — it downloads half-hourly history. Later syncs only fetch recent data. |
+| Sync finishes with `0 meter agreements, 0 readings` and many "skipped incomplete meter agreement" warnings | Fixed in **0.4.1** (product codes are now derived from tariff codes). Update: `git pull`, then `pip install -e ".[dev]"`, then re-run `octopus sync`. Your existing database is migrated automatically. |
 
 ## Where your data lives, and privacy
 
