@@ -203,6 +203,7 @@ octopus sync --from 2024-01-01     # backfill further history
 octopus sync --consumption-days 30 # first-run window if you skip --from
 octopus products --search agile    # find alternative tariffs to compare
 octopus sync --extra-tariff PRODUCT_CODE:TARIFF_CODE   # track one for comparison
+octopus diagnose                   # list your meters and test each consumption endpoint
 ```
 
 For `--extra-tariff`, get the product code from `octopus products --search`
@@ -288,6 +289,7 @@ re-run the `pip install` line.)
 | `sync failed: No Octopus account number provided` | Add `OCTOPUS_ACCOUNT_NUMBER=A-...` to `.env`, or pass `--account A-...`. |
 | API error `401` | Your API key was rejected — check it was copied completely into `.env`. |
 | API error `404` on `/accounts/...` | The account number is wrong — check the `A-...` number on your bill. |
+| Every consumption endpoint returns `404`, but rates download fine | Run `octopus diagnose` — it lists each meter/MPAN combination and probes its consumption endpoint. Paste the output when asking for help. |
 | Dashboard says "No database found yet" | Run `octopus sync` first, and check `octopus info` points at the database you expect. |
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
 | `tariff_compare` warns about incomplete rate coverage | Some tariffs have no prices for part of your history. Backfill earlier with `--from`, or ignore alternatives with the warning. |

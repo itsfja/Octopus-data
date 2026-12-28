@@ -14,7 +14,6 @@ from datetime import datetime, timedelta, timezone
 from octopus_data.config import Settings
 from octopus_data.sources.octopus_api import (
     MeterAgreement,
-    OctopusApiError,
     OctopusClient,
     extract_meter_agreements,
     parse_dt,
@@ -114,13 +113,14 @@ def sync_all(
                     backfill_from=backfill_from,
                     default_from=now - timedelta(days=consumption_days),
                 )
-            except OctopusApiError as exc:
+            except Exception as exc:
                 result.errors += 1
                 logger.warning(
-                    "consumption sync failed for %s/%s (%s): %s",
+                    "consumption sync failed for %s/%s (%s): %s: %s",
                     mpan,
                     serial_number,
                     direction,
+                    type(exc).__name__,
                     exc,
                 )
         for product_code, tariff_code in tariffs:
@@ -136,13 +136,14 @@ def sync_all(
                         overlap=overlap,
                         backfill_from=backfill_from,
                     )
-                except OctopusApiError as exc:
+                except Exception as exc:
                     result.errors += 1
                     logger.warning(
-                        "rate sync failed for %s/%s (%s): %s",
+                        "rate sync failed for %s/%s (%s): %s: %s",
                         product_code,
                         tariff_code,
                         rate_type,
+                        type(exc).__name__,
                         exc,
                     )
     except Exception as exc:
@@ -220,15 +221,20 @@ def _sync_consumption(
     )
     rows = []
     high_water: datetime | None = None
+    skipped = 0
     for item in client.iter_consumption(
         account_number, mpan, serial_number, period_from=period_from, period_to=now
     ):
+        interval_start = parse_dt(item.get("interval_start"))
+        if interval_start is None:
+            skipped += 1
+            continue
         interval_end = parse_dt(item.get("interval_end"))
         rows.append(
             {
                 "mpan": mpan,
                 "serial_number": serial_number,
-                "interval_start": parse_dt(item.get("interval_start")),
+                "interval_start": interval_start,
                 "interval_end": interval_end,
                 "consumption_kwh": item.get("consumption"),
                 "direction": direction,
@@ -236,6 +242,13 @@ def _sync_consumption(
         )
         if interval_end is not None:
             high_water = max(high_water, interval_end) if high_water else interval_end
+    if skipped:
+        logger.debug(
+            "consumption %s/%s: skipped %d rows without interval_start",
+            mpan,
+            serial_number,
+            skipped,
+        )
     count = db.upsert_readings(rows)
     db.set_high_water(sync_key, high_water or now)
     logger.info(
@@ -275,8 +288,12 @@ def _sync_rates(
     )
     rows = []
     high_water: datetime | None = None
+    skipped = 0
     for item in fetch(product_code, tariff_code, period_from=period_from):
         valid_from = parse_dt(item.get("valid_from"))
+        if valid_from is None:
+            skipped += 1
+            continue
         rows.append(
             {
                 "product_code": product_code,
@@ -288,8 +305,15 @@ def _sync_rates(
                 "value_inc_vat": item.get("value_inc_vat"),
             }
         )
-        if valid_from is not None:
-            high_water = max(high_water, valid_from) if high_water else valid_from
+        high_water = max(high_water, valid_from) if high_water else valid_from
+    if skipped:
+        logger.debug(
+            "rates %s/%s (%s): skipped %d rows without valid_from",
+            product_code,
+            tariff_code,
+            rate_type,
+            skipped,
+        )
     count = db.upsert_rates(rows)
     db.set_high_water(sync_key, high_water or now)
     logger.info(
