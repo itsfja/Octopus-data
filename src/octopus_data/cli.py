@@ -237,6 +237,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "streamlit",
             "run",
             str(app_path),
+            "--server.address",
+            "localhost",
             "--server.port",
             str(args.port),
         ]
