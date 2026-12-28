@@ -30,8 +30,8 @@ src/octopus_data/
 
 ## Roadmap
 
-1. **Scaffold** (this PR): package layout, config, CLI, tests, CI.
-2. **Ingestion**: Octopus API client, backfill + incremental sync, `octopus sync`.
+1. **Scaffold** (merged): package layout, config, CLI, tests, CI.
+2. **Ingestion** (this PR): Octopus API client, backfill + incremental sync, `octopus sync`.
 3. **Analysis**: module registry + tariff comparison, solar sizing, load shifting.
 4. **Reporting**: Streamlit dashboard with graphs and points of interest.
 5. **Hardening**: full test suite, docs, scheduled refresh script.
@@ -48,12 +48,13 @@ cp .env.example .env          # Windows: copy .env.example .env
 
 Configuration is via environment variables (see `.env.example`):
 
-| Variable            | Default               | Purpose                          |
-| ------------------- | --------------------- | -------------------------------- |
-| `OCTOPUS_API_KEY`   | —                     | Octopus Energy API key (secret)  |
-| `OCTOPUS_DATA_DIR`  | `./data`              | Data directory (e.g. `R:\...`)   |
-| `OCTOPUS_DB_PATH`   | `<data_dir>/octopus.duckdb` | DuckDB database file      |
-| `LOG_LEVEL`         | `INFO`                | Logging verbosity                |
+| Variable                 | Default               | Purpose                          |
+| ------------------------ | --------------------- | -------------------------------- |
+| `OCTOPUS_API_KEY`        | —                     | Octopus Energy API key (secret)  |
+| `OCTOPUS_ACCOUNT_NUMBER` | —                     | Account number (e.g. `A-12345678`) |
+| `OCTOPUS_DATA_DIR`       | `./data`              | Data directory (e.g. `R:\...`)   |
+| `OCTOPUS_DB_PATH`        | `<data_dir>/octopus.duckdb` | DuckDB database file      |
+| `LOG_LEVEL`              | `INFO`                | Logging verbosity                |
 
 `.env`, the DuckDB file and all exports are gitignored — data and secrets
 stay on your machine.
@@ -63,10 +64,25 @@ stay on your machine.
 ```bash
 octopus --version
 octopus info       # show config and data locations (never prints the API key)
+octopus sync       # sync account, consumption and tariff data into DuckDB
 ```
 
-`octopus sync` (ingestion) and `octopus report` (dashboard) arrive in phases 2
-and 4.
+## Syncing data
+
+`octopus sync` pulls your account details, meter agreements, half-hourly
+consumption and tariff rates (unit rates + standing charges) from the Octopus
+API into DuckDB. Tables: `meter_agreements`, `readings`, `rates`, `sync_state`,
+`sync_runs`.
+
+- **First run** fetches all published rates and the last 7 days of consumption
+  (`--consumption-days` to change).
+- **Later runs** are incremental: each meter/tariff has a high-water mark in
+  `sync_state`, and the last 2 days (`--overlap-days`) are re-fetched to catch
+  late-arriving data. Upserts make this idempotent.
+- **Backfill** further history with `octopus sync --from 2025-01-01`.
+- Use `octopus sync --account A-12345678` to override the configured account.
+
+`octopus report` (dashboard) arrives in phase 4.
 
 ## Development
 
