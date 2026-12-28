@@ -1,0 +1,14 @@
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.Renviron
+.env
+.DS_Store
+*.log
+*.duckdb
+*.duckdb.wal
+data/
+renv/library/
+renv/local/
+renv/staging/
