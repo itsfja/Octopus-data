@@ -32,16 +32,156 @@ Tariff rates, cost calculations, account agreements, solar generation, and scena
 
 Both values in each meter pair must be set together. The current ingestion slice does not require an account number. Export history depends on what Octopus exposes for the export meter and API key.
 
-## Install and check
+## Zero to running on Windows
 
-Open `Octopus-data.Rproj` in RStudio, or run commands from the repository root:
+This walkthrough assumes no previous experience with R, RStudio, or Git. It uses RStudio and a ZIP download, so Git is not required. Unless a step explicitly says **Terminal**, enter R commands in the RStudio **Console** pane, normally at the bottom left.
 
-```sh
-Rscript -e 'renv::restore()'
-Rscript scripts/check_setup.R
+### 1. Install R
+
+1. Open the [R for Windows download page](https://cran.r-project.org/bin/windows/base/).
+2. Download and run the installer. The default options are suitable for this project.
+3. Start R once to confirm that it opens. In its console, enter:
+
+   ```r
+   R.version.string
+   ```
+
+   You should see text beginning with `R version`. You can then close R.
+
+The project was verified with R 4.5.0. A newer version may work; if package restoration fails because of your R version, install R 4.5.0 from the [previous R for Windows releases](https://cran.r-project.org/bin/windows/base/old/) and repeat this section.
+
+### 2. Install RStudio and `renv`
+
+1. Download and run [RStudio Desktop for Windows](https://posit.co/download/rstudio-desktop/). Install R first, as described above.
+2. Open RStudio. In the **Console**, enter:
+
+   ```r
+   install.packages("renv")
+   ```
+
+3. If R asks for a CRAN mirror, choose one near you or the cloud mirror. Wait until the installation finishes without an error.
+
+`renv` reads the project's lockfile and installs the exact package versions used by the project. You only need to install `renv` itself manually; the next step handles the other packages.
+
+### 3. Download and open the project
+
+1. Open [the Octopus-data repository](https://github.com/itsfja/Octopus-data) and make sure the `main` branch is selected.
+2. Select **Code**, then **Download ZIP**.
+3. Right-click the downloaded ZIP file and choose **Extract All**. Extract it somewhere easy to find, such as your Documents folder.
+4. In RStudio, choose **File > Open Project**. Browse into the extracted folder and select `Octopus-data.Rproj`. If the ZIP created a nested folder, select the inner folder that actually contains `Octopus-data.Rproj`.
+5. In the RStudio **Console**, enter:
+
+   ```r
+   getwd()
+   list.files()
+   ```
+
+   The listed files should include `app.R`, `README.md`, and `scripts`. If they do not, you have opened the wrong folder; return to step 4.
+
+6. RStudio may ask whether to restore the project library. Choose **Restore** or **Yes**. Otherwise, enter this in the **Console**:
+
+   ```r
+   renv::restore()
+   ```
+
+7. Wait for all packages to install. This can take several minutes on the first run. Do not interrupt the process. Most Windows systems download prebuilt packages and do not need additional build tools. If an error explicitly reports missing compilation tools, install [Rtools for Windows](https://cran.r-project.org/bin/windows/Rtools/), restart RStudio, and run `renv::restore()` again.
+8. Confirm the restoration with:
+
+   ```r
+   renv::status()
+   ```
+
+   If packages are listed as missing, run `renv::restore()` again and read any error message before continuing.
+
+### 4. Set the Windows environment variables
+
+An environment variable is a name/value pair that Windows makes available to applications. The project reads your API key and meter details from these variables instead of storing them in source files.
+
+If you have already set the variables listed in **Requirements**, you can skip to the check below. Otherwise:
+
+1. Open the Windows Start menu and search for **Edit environment variables for your account**.
+2. Under **User variables**, select **New**.
+3. Enter each variable name exactly as shown in the **Requirements** table, with its corresponding value:
+   - `Octopus_API_KEY`: your private Octopus API key.
+   - `Octopus_Import_MPAN` and `Octopus_Import_Serial`: your import meter's details.
+   - `Octopus_Export_MPAN` and `Octopus_Export_Serial`: your export meter's details, if available.
+   - `OCTOPUS_DATA_DIR`: optional; leave unset to use `R:/Octopus`.
+4. Select **OK** to save the variables, then completely close and reopen RStudio so it receives the new values.
+
+Use the API key and meter details from your Octopus account. Do not email the key, paste it into an R script, or upload it to GitHub. Both parts of each meter pair must be set together.
+
+The default data location is `R:/Octopus`. If your computer has no `R:` drive, set `OCTOPUS_DATA_DIR` to a writable folder instead, for example `C:\Users\YourWindowsName\Documents\OctopusData`, replacing `YourWindowsName` with your Windows account name. The project creates the `duckdb` and `raw` subfolders automatically.
+
+Check the setup in the RStudio **Console**:
+
+```r
+source("scripts/check_setup.R")
 ```
 
-The setup check reports only whether variables are set; it never prints their values.
+The output should say `Set` for `Octopus_API_KEY` and for each meter variable you configured. `OCTOPUS_DATA_DIR` can say `Not set` when you are happy with the default `R:/Octopus`. This check reports statuses and paths only; it does not print the API key, MPANs, or serial numbers.
+
+### 5. Run the first ingestion
+
+1. If the dashboard is running, stop it with RStudio's **Stop** button.
+2. In the RStudio **Console**, enter:
+
+   ```r
+   source("scripts/ingest_octopus.R")
+   ```
+
+3. Wait for the request to finish. A full history can take several minutes, depending on how much data Octopus holds and how quickly the API responds.
+4. The console prints one result row per configured meter. `status` should be `completed`, and `records_read` shows how many intervals Octopus returned. A zero can mean that no data is available for that meter; it is not necessarily an error.
+5. By default, the run creates:
+
+   ```text
+   R:/Octopus/duckdb/octopus.duckdb
+   R:/Octopus/raw/*.json
+   ```
+
+   If you set `OCTOPUS_DATA_DIR`, look beneath that folder instead.
+
+Rerunning ingestion is safe: overlapping intervals are updated rather than duplicated. Each API page is also preserved as raw JSON for diagnosis and future reprocessing.
+
+### 6. Open the dashboard
+
+1. In RStudio's **Files** pane, click `app.R` to open it in the editor.
+2. Select **Run App** near the top of the editor.
+3. A browser should open a local address beginning with `http://127.0.0.1:`. If it does not, copy the local address printed in the R console into your browser. Keep the R session running while using the app.
+4. Use the tabs as follows:
+   - **Overview**: choose a date range, inspect daily import/export graphs and half-hourly profiles, or download the daily CSV.
+   - **Data quality**: find missing intervals and days with unusual coverage.
+   - **Setup**: check variable statuses, local paths, configured meter directions, and recent ingestion runs without displaying secret values.
+5. Select RStudio's **Stop** button before running ingestion again. Restart the app after ingestion to see the new data.
+
+The app binds to `127.0.0.1`, meaning your own computer only; the launcher does not expose it to your network or the internet.
+
+### 7. Optional: verify the installation
+
+In the RStudio **Console**, enter:
+
+```r
+source("scripts/run_tests.R")
+```
+
+The tests use synthetic data and temporary databases. They do not call Octopus and do not need your real API key. A successful run ends with `DONE` and no failed tests.
+
+### Troubleshooting
+
+| Message or symptom | What to do |
+| --- | --- |
+| `there is no package called 'renv'` | In a fresh RStudio session, run `install.packages("renv")`, then reopen the project. |
+| `Missing packages` from the setup check | Run `renv::restore()` in the Console and wait for it to finish. |
+| Package compilation fails | Install [Rtools for Windows](https://cran.r-project.org/bin/windows/Rtools/), restart RStudio, and restore again. Prebuilt packages normally avoid this step. |
+| `cannot open file 'source_modules.R'` or `scripts/...` not found | You are not in the project folder. Reopen `Octopus-data.Rproj`, then check `getwd()` and `list.files()`. |
+| `Octopus_API_KEY is not set` | Add the variable through Windows as described above, then fully restart RStudio. |
+| `No import or export meter variables are set` | Set a complete import or export MPAN/serial pair with the exact names in **Requirements**, then restart RStudio. |
+| `DuckDB database does not exist` | Run `source("scripts/ingest_octopus.R")` once before opening the dashboard. |
+| Database lock or concurrent-access error | Stop the dashboard and any other R session using the same database, then rerun ingestion. |
+| HTTP 401 or 403 from Octopus | Check that the API key is correct, active, and permitted to read the configured meters. Update the Windows variable and restart RStudio. |
+| HTTP 429 from Octopus | Wait a few minutes and rerun. The client already retries transient requests, but repeated runs can still encounter rate limits. |
+| Export ingestion completes with zero records | Check whether Octopus exposes export data for that meter and key. The dashboard cannot invent export history that the API did not return. |
+| The dashboard shows no data or old data | Check the selected dates and **Setup > Recent ingestion runs**, then stop and restart the app after ingestion. |
+| `R:` is not available | Set `OCTOPUS_DATA_DIR` to a writable folder and restart RStudio. |
 
 ## Ingest data
 
