@@ -29,6 +29,31 @@ class MeterAgreement:
     tariff_code: str | None
     valid_from: datetime | None
     valid_to: datetime | None
+    direction: str = "import"
+
+
+def derive_product_code(tariff_code: str | None) -> str | None:
+    """Derive a product code from a tariff code.
+
+    Tariff codes look like ``E-1R-<PRODUCT>-<REGION>`` where the product
+    itself contains hyphens (e.g. ``E-1R-AGILE-24-04-03-L`` -> ``AGILE-24-04-03``).
+    The account endpoint does not always include a product code, so this is
+    the reliable fallback.
+    """
+    if not tariff_code:
+        return None
+    parts = tariff_code.split("-")
+    if len(parts) < 4:
+        return None
+    product = "-".join(parts[2:-1])
+    return product or None
+
+
+def classify_direction(tariff_code: str | None) -> str:
+    """Classify a tariff as import or export (outgoing) electricity."""
+    if tariff_code and "OUTGOING" in tariff_code.upper():
+        return "export"
+    return "import"
 
 
 def parse_dt(value: str | None) -> datetime | None:
@@ -157,15 +182,20 @@ def extract_meter_agreements(account: dict) -> list[MeterAgreement]:
                 meter.get("serial_number") for meter in point.get("meters", [])
             ]
             for agreement in point.get("agreements", []):
+                tariff_code = agreement.get("tariff_code")
+                product_code = agreement.get("product_code") or derive_product_code(
+                    tariff_code
+                )
                 for serial in serials:
                     agreements.append(
                         MeterAgreement(
                             mpan=mpan,
                             serial_number=serial,
-                            product_code=agreement.get("product_code"),
-                            tariff_code=agreement.get("tariff_code"),
+                            product_code=product_code,
+                            tariff_code=tariff_code,
                             valid_from=parse_dt(agreement.get("valid_from")),
                             valid_to=parse_dt(agreement.get("valid_to")),
+                            direction=classify_direction(tariff_code),
                         )
                     )
     return agreements

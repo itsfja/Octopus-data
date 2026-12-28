@@ -176,10 +176,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         except SyncError as exc:
             print(f"sync failed: {exc}", file=sys.stderr)
             return 2
-        print(
+        message = (
             f"sync complete: {result.meter_agreements} meter agreements, "
             f"{result.readings} readings, {result.rates} rates"
         )
+        if result.errors:
+            message += f" ({result.errors} errors — see log)"
+        print(message)
         return 0
 
     if args.command == "products":

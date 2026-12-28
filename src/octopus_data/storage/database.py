@@ -23,6 +23,7 @@ SCHEMA_STATEMENTS = [
         tariff_code VARCHAR NOT NULL,
         valid_from TIMESTAMPTZ NOT NULL,
         valid_to TIMESTAMPTZ,
+        direction VARCHAR NOT NULL DEFAULT 'import',
         PRIMARY KEY (mpan, serial_number, product_code, tariff_code, valid_from)
     )
     """,
@@ -33,6 +34,7 @@ SCHEMA_STATEMENTS = [
         interval_start TIMESTAMPTZ NOT NULL,
         interval_end TIMESTAMPTZ,
         consumption_kwh DOUBLE,
+        direction VARCHAR NOT NULL DEFAULT 'import',
         PRIMARY KEY (mpan, serial_number, interval_start)
     )
     """,
@@ -72,6 +74,7 @@ METER_AGREEMENT_COLUMNS = (
     "tariff_code",
     "valid_from",
     "valid_to",
+    "direction",
 )
 READING_COLUMNS = (
     "mpan",
@@ -79,6 +82,7 @@ READING_COLUMNS = (
     "interval_start",
     "interval_end",
     "consumption_kwh",
+    "direction",
 )
 RATE_COLUMNS = (
     "product_code",
@@ -99,6 +103,20 @@ class Database:
         self._conn = duckdb.connect(self.path)
         for statement in SCHEMA_STATEMENTS:
             self._conn.execute(statement)
+        self._ensure_column(
+            "meter_agreements", "direction", "VARCHAR NOT NULL DEFAULT 'import'"
+        )
+        self._ensure_column(
+            "readings", "direction", "VARCHAR NOT NULL DEFAULT 'import'"
+        )
+
+    def _ensure_column(self, table: str, column: str, ddl: str) -> None:
+        existing = {
+            row[1]
+            for row in self._conn.execute(f"PRAGMA table_info('{table}')").fetchall()
+        }
+        if column not in existing:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         self._conn.close()

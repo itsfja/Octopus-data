@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from octopus_data.config import Settings
 from octopus_data.sources.octopus_api import (
     MeterAgreement,
+    OctopusApiError,
     OctopusClient,
     extract_meter_agreements,
     parse_dt,
@@ -35,6 +36,7 @@ class SyncResult:
     meter_agreements: int = 0
     readings: int = 0
     rates: int = 0
+    errors: int = 0
 
 
 def _utcnow() -> datetime:
@@ -92,36 +94,57 @@ def sync_all(
         result.meter_agreements = db.upsert_meter_agreements(
             asdict(agreement) for agreement in agreements
         )
-        meters = sorted({(a.mpan, a.serial_number) for a in agreements})
+        meters = sorted({(a.mpan, a.serial_number, a.direction) for a in agreements})
         tariffs = sorted(
             {(a.product_code, a.tariff_code) for a in agreements}
             | set(extra_tariffs or [])
         )
 
-        for mpan, serial_number in meters:
-            result.readings += _sync_consumption(
-                client,
-                db,
-                account_number,
-                mpan,
-                serial_number,
-                now=now,
-                overlap=overlap,
-                backfill_from=backfill_from,
-                default_from=now - timedelta(days=consumption_days),
-            )
-        for product_code, tariff_code in tariffs:
-            for rate_type in ("unit", "standing"):
-                result.rates += _sync_rates(
+        for mpan, serial_number, direction in meters:
+            try:
+                result.readings += _sync_consumption(
                     client,
                     db,
-                    product_code,
-                    tariff_code,
-                    rate_type,
+                    account_number,
+                    mpan,
+                    serial_number,
+                    direction,
                     now=now,
                     overlap=overlap,
                     backfill_from=backfill_from,
+                    default_from=now - timedelta(days=consumption_days),
                 )
+            except OctopusApiError as exc:
+                result.errors += 1
+                logger.warning(
+                    "consumption sync failed for %s/%s (%s): %s",
+                    mpan,
+                    serial_number,
+                    direction,
+                    exc,
+                )
+        for product_code, tariff_code in tariffs:
+            for rate_type in ("unit", "standing"):
+                try:
+                    result.rates += _sync_rates(
+                        client,
+                        db,
+                        product_code,
+                        tariff_code,
+                        rate_type,
+                        now=now,
+                        overlap=overlap,
+                        backfill_from=backfill_from,
+                    )
+                except OctopusApiError as exc:
+                    result.errors += 1
+                    logger.warning(
+                        "rate sync failed for %s/%s (%s): %s",
+                        product_code,
+                        tariff_code,
+                        rate_type,
+                        exc,
+                    )
     except Exception as exc:
         db.record_run(started, _utcnow(), "error", str(exc)[:500])
         raise
@@ -135,6 +158,7 @@ def _complete_agreements(
     agreements: list[MeterAgreement],
 ) -> list[MeterAgreement]:
     complete = []
+    skipped = []
     for agreement in agreements:
         if None in (
             agreement.mpan,
@@ -143,9 +167,17 @@ def _complete_agreements(
             agreement.tariff_code,
             agreement.valid_from,
         ):
-            logger.warning("skipping incomplete meter agreement: %s", agreement)
+            skipped.append(agreement)
             continue
         complete.append(agreement)
+    if skipped:
+        logger.warning(
+            "skipped %d incomplete meter agreements (missing mpan, serial, "
+            "product/tariff code or valid_from)",
+            len(skipped),
+        )
+        for agreement in skipped[:5]:
+            logger.debug("skipped agreement: %s", agreement)
     return complete
 
 
@@ -171,13 +203,14 @@ def _sync_consumption(
     account_number: str,
     mpan: str,
     serial_number: str,
+    direction: str,
     *,
     now: datetime,
     overlap: timedelta,
     backfill_from: datetime | None,
     default_from: datetime,
 ) -> int:
-    sync_key = f"consumption:{mpan}:{serial_number}"
+    sync_key = f"consumption:{direction}:{mpan}:{serial_number}"
     period_from = _period_start(
         db,
         sync_key,
@@ -198,6 +231,7 @@ def _sync_consumption(
                 "interval_start": parse_dt(item.get("interval_start")),
                 "interval_end": interval_end,
                 "consumption_kwh": item.get("consumption"),
+                "direction": direction,
             }
         )
         if interval_end is not None:
@@ -205,7 +239,12 @@ def _sync_consumption(
     count = db.upsert_readings(rows)
     db.set_high_water(sync_key, high_water or now)
     logger.info(
-        "consumption %s/%s: %d readings (from %s)", mpan, serial_number, count, period_from
+        "consumption %s/%s (%s): %d readings (from %s)",
+        mpan,
+        serial_number,
+        direction,
+        count,
+        period_from,
     )
     return count
 

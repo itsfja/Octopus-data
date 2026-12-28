@@ -54,6 +54,7 @@ def make_analysis_db(path) -> Database:
                 "tariff_code": TARIFF_A,
                 "valid_from": datetime(2025, 1, 1, tzinfo=timezone.utc),
                 "valid_to": None,
+                "direction": "import",
             }
         ]
     )
@@ -70,6 +71,7 @@ def make_analysis_db(path) -> Database:
                     "interval_start": start,
                     "interval_end": end,
                     "consumption_kwh": consumption_for(slot),
+                    "direction": "import",
                 }
             )
             for product, tariff in TARIFFS:

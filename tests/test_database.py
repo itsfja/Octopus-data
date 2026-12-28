@@ -24,6 +24,7 @@ def make_reading(kwh: float, start: datetime = DT1) -> dict:
         "interval_start": start,
         "interval_end": DT2,
         "consumption_kwh": kwh,
+        "direction": "import",
     }
 
 
@@ -75,6 +76,7 @@ def test_meter_agreements_upsert(db: Database) -> None:
         "tariff_code": "E-1R-AGILE-24-04-03-L",
         "valid_from": DT1,
         "valid_to": None,
+        "direction": "import",
     }
     assert db.upsert_meter_agreements([row]) == 1
     assert db.upsert_meter_agreements([row]) == 1
@@ -87,6 +89,28 @@ def test_upsert_preserves_nulls(db: Database) -> None:
     db.upsert_readings([reading])
 
     assert db.query("SELECT consumption_kwh FROM readings") == [(None,)]
+
+
+def test_existing_database_is_migrated(tmp_path) -> None:
+    import duckdb
+
+    path = tmp_path / "old.duckdb"
+    conn = duckdb.connect(str(path))
+    conn.execute(
+        "CREATE TABLE readings (mpan VARCHAR NOT NULL, serial_number VARCHAR NOT NULL, "
+        "interval_start TIMESTAMPTZ NOT NULL, interval_end TIMESTAMPTZ, "
+        "consumption_kwh DOUBLE, "
+        "PRIMARY KEY (mpan, serial_number, interval_start))"
+    )
+    conn.execute(
+        "INSERT INTO readings VALUES ('m', 's', ?, ?, 1.5)", (DT1, DT2)
+    )
+    conn.close()
+
+    with Database(path) as db:
+        assert db.query("SELECT consumption_kwh, direction FROM readings") == [
+            (1.5, "import")
+        ]
 
 
 def test_high_water_roundtrip(db: Database) -> None:

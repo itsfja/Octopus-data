@@ -49,6 +49,7 @@ def test_flat_pricing_has_no_shifting_opportunity(db: Database) -> None:
                 "tariff_code": helpers.TARIFF_B,
                 "valid_from": datetime(2026, 6, 1, tzinfo=timezone.utc),
                 "valid_to": None,
+                "direction": "import",
             }
         ]
     )

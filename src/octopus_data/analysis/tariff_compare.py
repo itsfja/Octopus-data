@@ -34,8 +34,14 @@ class TariffCompare(AnalysisModule):
         start, end = analysis_period(db, agreement, params)
         total_readings = db.query(
             "SELECT COUNT(*) FROM readings WHERE mpan = ? AND serial_number = ? "
-            "AND interval_start >= ? AND interval_start < ?",
-            (agreement["mpan"], agreement["serial_number"], start, end),
+            "AND direction = ? AND interval_start >= ? AND interval_start < ?",
+            (
+                agreement["mpan"],
+                agreement["serial_number"],
+                agreement["direction"],
+                start,
+                end,
+            ),
         )[0][0]
 
         comparison = db.query_df(
@@ -49,11 +55,17 @@ class TariffCompare(AnalysisModule):
               ON rt.rate_type = 'unit'
              AND rd.interval_start >= rt.valid_from
              AND (rt.valid_to IS NULL OR rd.interval_start < rt.valid_to)
-            WHERE rd.mpan = ? AND rd.serial_number = ?
+            WHERE rd.mpan = ? AND rd.serial_number = ? AND rd.direction = ?
               AND rd.interval_start >= ? AND rd.interval_start < ?
             GROUP BY rt.product_code, rt.tariff_code
             """,
-            (agreement["mpan"], agreement["serial_number"], start, end),
+            (
+                agreement["mpan"],
+                agreement["serial_number"],
+                agreement["direction"],
+                start,
+                end,
+            ),
         )
         if comparison.empty:
             raise AnalysisError(
@@ -100,7 +112,7 @@ class TariffCompare(AnalysisModule):
              AND rt.tariff_code = ?
              AND rd.interval_start >= rt.valid_from
              AND (rt.valid_to IS NULL OR rd.interval_start < rt.valid_to)
-            WHERE rd.mpan = ? AND rd.serial_number = ?
+            WHERE rd.mpan = ? AND rd.serial_number = ? AND rd.direction = ?
               AND rd.interval_start >= ? AND rd.interval_start < ?
             GROUP BY day ORDER BY day
             """,
@@ -109,6 +121,7 @@ class TariffCompare(AnalysisModule):
                 agreement["tariff_code"],
                 agreement["mpan"],
                 agreement["serial_number"],
+                agreement["direction"],
                 start,
                 end,
             ),
