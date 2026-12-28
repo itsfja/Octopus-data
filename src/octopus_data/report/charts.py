@@ -1,0 +1,145 @@
+"""Plotly chart builders for analysis tables.
+
+Pure functions: DataFrame in, Figure out. The Streamlit app maps
+``(module name, table name)`` to a builder via ``CHART_BUILDERS``; tables
+without a builder are shown as plain data frames.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+
+FigureBuilder = Callable[[pd.DataFrame], go.Figure]
+
+TEMPLATE = "plotly_white"
+
+
+def slot_label(slot: int) -> str:
+    return f"{slot // 2:02d}:{'00' if slot % 2 == 0 else '30'}"
+
+
+def _style(fig: go.Figure, title: str) -> go.Figure:
+    fig.update_layout(template=TEMPLATE, title=title, margin=dict(t=60, b=40))
+    return fig
+
+
+def tariff_comparison_figure(df: pd.DataFrame) -> go.Figure:
+    df = df.sort_values("total_cost_gbp")
+    fig = px.bar(
+        df,
+        x="tariff_code",
+        y="total_cost_gbp",
+        text_auto=".2f",
+        hover_data=["unit_cost_gbp", "standing_cost_gbp", "kwh", "vs_actual_pct"],
+        labels={
+            "tariff_code": "Tariff",
+            "total_cost_gbp": "Total cost (£)",
+            "vs_actual_pct": "vs actual (%)",
+        },
+    )
+    fig.update_traces(marker_color="#1f77b4")
+    return _style(fig, "Total cost by tariff for your actual usage")
+
+
+def daily_cost_figure(df: pd.DataFrame) -> go.Figure:
+    fig = px.area(df, x="day", y="unit_cost_gbp", labels={"day": "Day", "unit_cost_gbp": "Unit cost (£)"})
+    return _style(fig, "Daily unit cost on your current tariff")
+
+
+def daily_usage_figure(df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    fig.add_bar(x=df["day"], y=df["kwh"], name="kWh", marker_color="#9ecae1")
+    fig.add_trace(
+        go.Scatter(
+            x=df["day"],
+            y=df["cost_gbp"],
+            name="Cost (£)",
+            yaxis="y2",
+            line=dict(color="#de2d26"),
+        )
+    )
+    fig.update_layout(
+        yaxis=dict(title="kWh"),
+        yaxis2=dict(title="£", overlaying="y", side="right"),
+    )
+    return _style(fig, "Daily consumption and cost")
+
+
+def solar_monthly_figure(df: pd.DataFrame) -> go.Figure:
+    fig = px.bar(
+        df,
+        x="month",
+        y=["generation_kwh", "self_consumed_kwh", "exported_kwh", "load_kwh"],
+        barmode="group",
+        labels={"month": "Month", "value": "kWh", "variable": ""},
+    )
+    return _style(fig, "Monthly generation vs consumption")
+
+
+def solar_profile_figure(df: pd.DataFrame) -> go.Figure:
+    labels = [slot_label(slot) for slot in df["slot"]]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=labels, y=df["avg_load_kwh"], name="Your usage"))
+    fig.add_trace(
+        go.Scatter(
+            x=labels,
+            y=df["avg_generation_kwh"],
+            name="Solar generation",
+            fill="tozeroy",
+        )
+    )
+    fig.update_layout(xaxis_title="Half-hour slot", yaxis_title="Avg kWh per half-hour")
+    return _style(fig, "Average day: usage vs solar generation")
+
+
+def load_shift_profile_figure(df: pd.DataFrame) -> go.Figure:
+    labels = [slot_label(slot) for slot in df["slot"]]
+    fig = go.Figure()
+    fig.add_bar(x=labels, y=df["avg_kwh"], name="Avg kWh", marker_color="#9ecae1")
+    fig.add_trace(
+        go.Scatter(
+            x=labels,
+            y=df["avg_price_p"],
+            name="Avg price (p/kWh)",
+            yaxis="y2",
+            line=dict(color="#de2d26"),
+        )
+    )
+    fig.update_layout(
+        xaxis_title="Half-hour slot",
+        yaxis=dict(title="Avg kWh"),
+        yaxis2=dict(title="p/kWh", overlaying="y", side="right"),
+    )
+    return _style(fig, "When you use power vs when it is expensive")
+
+
+def load_shift_bands_figure(df: pd.DataFrame) -> go.Figure:
+    df = df.copy()
+    df["price_band"] = df.apply(
+        lambda row: f"{row['min_price_p']:.1f}–{row['max_price_p']:.1f} p", axis=1
+    )
+    fig = px.bar(
+        df,
+        x="price_band",
+        y="spend_share",
+        text_auto=".1%",
+        hover_data=["kwh", "cost_gbp"],
+        labels={"price_band": "Price band", "spend_share": "Share of spend"},
+    )
+    fig.update_yaxes(tickformat=".0%")
+    fig.update_traces(marker_color="#1f77b4")
+    return _style(fig, "Share of spend by price band")
+
+
+CHART_BUILDERS: dict[tuple[str, str], FigureBuilder] = {
+    ("tariff_compare", "comparison"): tariff_comparison_figure,
+    ("tariff_compare", "daily_actual"): daily_cost_figure,
+    ("solar_sizing", "monthly"): solar_monthly_figure,
+    ("solar_sizing", "profile"): solar_profile_figure,
+    ("load_shift", "profile"): load_shift_profile_figure,
+    ("load_shift", "bands"): load_shift_bands_figure,
+}

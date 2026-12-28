@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import pytest
+
+import helpers
+from octopus_data.analysis import AnalysisError
+from octopus_data.report.overview import compute_overview
+from octopus_data.storage.database import Database
+
+
+@pytest.fixture
+def db(tmp_path):
+    database = helpers.make_analysis_db(tmp_path / "analysis.duckdb")
+    yield database
+    database.close()
+
+
+def test_overview_kpis(db: Database) -> None:
+    overview = compute_overview(db, days=10)
+
+    assert overview["tariff_code"] == helpers.TARIFF_A
+    assert overview["kwh"] == pytest.approx(224.0)
+    assert overview["cost_gbp"] == pytest.approx(
+        helpers.expected_unit_cost(helpers.PRODUCT_A)
+    )
+    assert overview["avg_price_p"] == pytest.approx(
+        helpers.expected_unit_cost(helpers.PRODUCT_A) * 100 / 224.0
+    )
+    assert len(overview["daily"]) == helpers.DAYS
+    assert overview["daily"]["kwh"].sum() == pytest.approx(224.0)
+
+
+def test_overview_requires_data(tmp_path) -> None:
+    with Database(tmp_path / "empty.duckdb") as db:
+        with pytest.raises(AnalysisError):
+            compute_overview(db)

@@ -32,8 +32,8 @@ src/octopus_data/
 
 1. **Scaffold** (merged): package layout, config, CLI, tests, CI.
 2. **Ingestion** (merged): Octopus API client, backfill + incremental sync, `octopus sync`.
-3. **Analysis** (this PR): module registry + tariff comparison, solar sizing, load shifting.
-4. **Reporting**: Streamlit dashboard with graphs and points of interest.
+3. **Analysis** (merged): module registry + tariff comparison, solar sizing, load shifting.
+4. **Reporting** (this PR): Streamlit dashboard with graphs and points of interest.
 5. **Hardening**: full test suite, docs, scheduled refresh script.
 
 ## Setup (local machine)
@@ -108,7 +108,26 @@ analyses are additive. Current modules:
 - **load_shift** — spend by price band, your most expensive half-hour slots,
   and estimated savings from moving flexible usage to cheaper periods.
 
-`octopus report` (Streamlit dashboard on this same registry) arrives in phase 4.
+## Dashboard
+
+```bash
+octopus report            # serves http://localhost:8501
+octopus report --port 8502
+```
+
+A local Streamlit dashboard on the same analysis registry — data never leaves
+your machine:
+
+- **Overview** — current tariff, consumption, estimated cost and average price
+  KPIs, plus a daily usage/cost chart.
+- **One tab per analysis module** — summary, colour-coded points of interest,
+  interactive Plotly charts and the underlying tables. Solar system size,
+  yield, export rate, install cost and flexible-usage share are adjustable in
+  the UI; the analysis window is a sidebar slider.
+- **Data** — recent readings and sync-run history.
+
+Chart builders live in `report/charts.py` as pure DataFrame → Figure functions
+mapped by `(module, table)`, so new charts need no Streamlit changes.
 
 ## Development
 
