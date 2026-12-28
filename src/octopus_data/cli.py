@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
@@ -92,6 +93,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY=VALUE",
         help="Module-specific parameter, e.g. --set system_size_kwp=6 (repeatable).",
+    )
+
+    report_parser = subparsers.add_parser(
+        "report", help="Launch the Streamlit dashboard in your browser."
+    )
+    report_parser.add_argument(
+        "--port", type=int, default=8501, help="Port for the dashboard (default: 8501)."
     )
 
     return parser
@@ -218,6 +226,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"\n-- {name} --")
             print(table.to_string(index=False))
         return 0
+
+    if args.command == "report":
+        from pathlib import Path
+
+        app_path = Path(__file__).parent / "report" / "app.py"
+        command = [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            str(app_path),
+            "--server.port",
+            str(args.port),
+        ]
+        print(f"Starting dashboard on http://localhost:{args.port} (Ctrl+C to stop)")
+        return subprocess.call(command)
 
     parser.print_help()
     return 0 if args.command is None else 2

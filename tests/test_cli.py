@@ -208,3 +208,21 @@ def test_analyse_requires_module(
     assert main(["analyse"]) == 2
 
     assert "name a module" in capsys.readouterr().err
+
+
+def test_report_launches_streamlit(clean_env: None, monkeypatch) -> None:
+    captured = {}
+
+    def fake_call(command) -> int:
+        captured["command"] = command
+        return 0
+
+    monkeypatch.setattr(cli_module.subprocess, "call", fake_call)
+
+    assert main(["report", "--port", "8502"]) == 0
+
+    command = captured["command"]
+    assert "streamlit" in command
+    assert "run" in command
+    assert "8502" in command
+    assert any(part.endswith("app.py") for part in command)

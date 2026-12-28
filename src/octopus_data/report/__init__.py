@@ -1,1 +1,1 @@
-"""Presentation layer: Streamlit dashboard and exported reports."""
+"""Presentation layer: Streamlit dashboard (app.py) and chart builders."""

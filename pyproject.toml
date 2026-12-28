@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "octopus-data"
-version = "0.3.0"
+version = "0.4.0"
 description = "Consume, store, analyse and visualise Octopus Energy electricity data"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -14,6 +14,8 @@ dependencies = [
     "requests>=2.31",
     "duckdb>=1.0",
     "pandas>=2.0",
+    "streamlit>=1.30",
+    "plotly>=5.18",
 ]
 
 [project.optional-dependencies]
