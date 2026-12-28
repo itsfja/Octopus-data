@@ -134,6 +134,22 @@ def test_iter_consumption_passes_period_params() -> None:
     assert call["params"]["order_by"] == "period"
 
 
+def test_list_products_passes_search() -> None:
+    session = FakeSession(
+        lambda url, params: FakeResponse(
+            {"next": None, "results": [{"code": "AGILE-24-04-03"}]}
+        )
+    )
+    client = OctopusClient("secret-key", session=session)
+
+    products = list(client.list_products(search="agile"))
+
+    assert products[0]["code"] == "AGILE-24-04-03"
+    call = session.calls[0]
+    assert call["url"].endswith("/products/")
+    assert call["params"]["search"] == "agile"
+
+
 def test_extract_meter_agreements() -> None:
     agreements = extract_meter_agreements(ACCOUNT_PAYLOAD)
 

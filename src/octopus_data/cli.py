@@ -6,10 +6,16 @@ import argparse
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from itertools import islice
+from typing import Any
 
 from octopus_data import __version__
+from octopus_data.analysis import AnalysisError
+from octopus_data.analysis import registry as analysis_registry
 from octopus_data.config import load_settings
 from octopus_data.logging import setup_logging
+from octopus_data.sources.octopus_api import OctopusApiError, OctopusClient
+from octopus_data.storage.database import Database
 from octopus_data.sync import (
     DEFAULT_CONSUMPTION_DAYS,
     DEFAULT_OVERLAP_DAYS,
@@ -52,6 +58,41 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_OVERLAP_DAYS,
         help=f"Re-fetch window before the high-water mark (default: {DEFAULT_OVERLAP_DAYS}).",
     )
+    sync_parser.add_argument(
+        "--extra-tariff",
+        dest="extra_tariffs",
+        action="append",
+        default=[],
+        metavar="PRODUCT:TARIFF",
+        help="Also sync rates for an additional tariff to compare against (repeatable).",
+    )
+
+    products_parser = subparsers.add_parser(
+        "products", help="Search Octopus products to find tariffs for comparison."
+    )
+    products_parser.add_argument("--search", help="Search term, e.g. 'agile' or 'go'.")
+    products_parser.add_argument(
+        "--max-results", type=int, default=50, help="Maximum products to list."
+    )
+
+    analyse_parser = subparsers.add_parser(
+        "analyse", help="Run analysis modules against the DuckDB database."
+    )
+    analyse_parser.add_argument("module", nargs="?", help="Module name (see --list).")
+    analyse_parser.add_argument(
+        "--list", action="store_true", help="List available analysis modules."
+    )
+    analyse_parser.add_argument(
+        "--days", type=int, default=None, help="Analysis window in days."
+    )
+    analyse_parser.add_argument(
+        "--set",
+        dest="params",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Module-specific parameter, e.g. --set system_size_kwp=6 (repeatable).",
+    )
 
     return parser
 
@@ -61,6 +102,39 @@ def _parse_cli_datetime(value: str) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
+
+
+def _parse_param_value(value: str) -> Any:
+    for converter in (int, float):
+        try:
+            return converter(value)
+        except ValueError:
+            continue
+    if value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return value
+
+
+def _parse_params(pairs: list[str]) -> dict[str, Any]:
+    params = {}
+    for pair in pairs:
+        if "=" not in pair:
+            raise SyncError(f"Invalid --set value '{pair}'; expected KEY=VALUE.")
+        key, value = pair.split("=", 1)
+        params[key] = _parse_param_value(value)
+    return params
+
+
+def _parse_extra_tariffs(values: list[str]) -> list[tuple[str, str]]:
+    tariffs = []
+    for value in values:
+        if ":" not in value:
+            raise SyncError(
+                f"Invalid --extra-tariff '{value}'; expected PRODUCT:TARIFF."
+            )
+        product, tariff = value.split(":", 1)
+        tariffs.append((product, tariff))
+    return tariffs
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -89,6 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backfill_from=backfill_from,
                 consumption_days=args.consumption_days,
                 overlap_days=args.overlap_days,
+                extra_tariffs=_parse_extra_tariffs(args.extra_tariffs),
             )
         except SyncError as exc:
             print(f"sync failed: {exc}", file=sys.stderr)
@@ -97,6 +172,51 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"sync complete: {result.meter_agreements} meter agreements, "
             f"{result.readings} readings, {result.rates} rates"
         )
+        return 0
+
+    if args.command == "products":
+        if not settings.octopus_api_key:
+            print("products failed: set OCTOPUS_API_KEY in .env.", file=sys.stderr)
+            return 2
+        client = OctopusClient(settings.octopus_api_key)
+        try:
+            products = client.list_products(search=args.search)
+            for product in islice(products, args.max_results):
+                name = product.get("full_name") or product.get("display_name") or ""
+                print(f"{product.get('code')}: {name}")
+        except OctopusApiError as exc:
+            print(f"products failed: {exc}", file=sys.stderr)
+            return 2
+        return 0
+
+    if args.command == "analyse":
+        if args.list:
+            for module in analysis_registry.all_modules():
+                print(f"{module.name}: {module.title} — {module.description}")
+            return 0
+        if not args.module:
+            print("analyse failed: name a module, or use --list.", file=sys.stderr)
+            return 2
+        try:
+            params = _parse_params(args.params)
+        except SyncError as exc:
+            print(f"analyse failed: {exc}", file=sys.stderr)
+            return 2
+        if args.days is not None:
+            params["days"] = args.days
+        try:
+            with Database(settings.db_path) as db:
+                result = analysis_registry.run(args.module, db, params)
+        except AnalysisError as exc:
+            print(f"analyse failed: {exc}", file=sys.stderr)
+            return 2
+        print(f"\n{result.title}\n{'=' * len(result.title)}")
+        print(result.summary)
+        for point in result.points_of_interest:
+            print(f"\n[{point.severity}] {point.title}\n  {point.detail}")
+        for name, table in result.tables.items():
+            print(f"\n-- {name} --")
+            print(table.to_string(index=False))
         return 0
 
     parser.print_help()

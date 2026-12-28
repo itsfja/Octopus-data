@@ -31,8 +31,8 @@ src/octopus_data/
 ## Roadmap
 
 1. **Scaffold** (merged): package layout, config, CLI, tests, CI.
-2. **Ingestion** (this PR): Octopus API client, backfill + incremental sync, `octopus sync`.
-3. **Analysis**: module registry + tariff comparison, solar sizing, load shifting.
+2. **Ingestion** (merged): Octopus API client, backfill + incremental sync, `octopus sync`.
+3. **Analysis** (this PR): module registry + tariff comparison, solar sizing, load shifting.
 4. **Reporting**: Streamlit dashboard with graphs and points of interest.
 5. **Hardening**: full test suite, docs, scheduled refresh script.
 
@@ -81,8 +81,34 @@ API into DuckDB. Tables: `meter_agreements`, `readings`, `rates`, `sync_state`,
   late-arriving data. Upserts make this idempotent.
 - **Backfill** further history with `octopus sync --from 2025-01-01`.
 - Use `octopus sync --account A-12345678` to override the configured account.
+- **Track alternative tariffs** for comparison with
+  `octopus sync --extra-tariff PRODUCT_CODE:TARIFF_CODE` (repeatable). Find
+  product codes with `octopus products --search agile`; tariff codes are listed
+  on the product pages at https://developer.octopus.energy.
 
-`octopus report` (dashboard) arrives in phase 4.
+## Analysis
+
+```bash
+octopus analyse --list                                  # available modules
+octopus analyse tariff_compare                          # actual vs tracked tariffs
+octopus analyse solar_sizing --set system_size_kwp=6 --set install_cost_gbp=9000
+octopus analyse load_shift --days 90 --set flexible_fraction=0.3
+```
+
+Each module returns a summary, tables (for charts) and points of interest.
+Modules register themselves in `analysis/registry.py`'s registry, so new
+analyses are additive. Current modules:
+
+- **tariff_compare** — costs your actual consumption under every tariff in the
+  `rates` table (unit + standing charges) and ranks them against your current
+  tariff. Track alternatives via `--extra-tariff` to compare properly.
+- **solar_sizing** — estimates generation, self-consumption, export income and
+  payback for a candidate PV system. Uses a typical UK generation profile, not
+  roof-specific modelling; treat as indicative.
+- **load_shift** — spend by price band, your most expensive half-hour slots,
+  and estimated savings from moving flexible usage to cheaper periods.
+
+`octopus report` (Streamlit dashboard on this same registry) arrives in phase 4.
 
 ## Development
 
