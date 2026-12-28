@@ -81,6 +81,14 @@ def test_meter_agreements_upsert(db: Database) -> None:
     assert db.query("SELECT COUNT(*) FROM meter_agreements") == [(1,)]
 
 
+def test_upsert_preserves_nulls(db: Database) -> None:
+    reading = make_reading(0.5)
+    reading["consumption_kwh"] = None
+    db.upsert_readings([reading])
+
+    assert db.query("SELECT consumption_kwh FROM readings") == [(None,)]
+
+
 def test_high_water_roundtrip(db: Database) -> None:
     assert db.get_high_water("consumption:mpan:serial") is None
 

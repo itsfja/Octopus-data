@@ -79,6 +79,14 @@ class OctopusClient:
     def get_account(self, account_number: str) -> dict:
         return self._get(f"/accounts/{account_number}/")
 
+    def list_products(
+        self, search: str | None = None, page_size: int = 100
+    ) -> Iterator[dict]:
+        params: dict[str, Any] = {"page_size": page_size}
+        if search:
+            params["search"] = search
+        return self.iter_results("/products/", params)
+
     def iter_consumption(
         self,
         account_number: str,

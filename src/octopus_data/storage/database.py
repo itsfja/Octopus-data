@@ -8,8 +8,11 @@ from pathlib import Path
 from typing import Iterable
 
 import duckdb
+import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+TIMESTAMP_COLUMNS = {"valid_from", "valid_to", "interval_start", "interval_end"}
 
 SCHEMA_STATEMENTS = [
     """
@@ -109,19 +112,28 @@ class Database:
     def query(self, sql: str, params: tuple = ()) -> list[tuple]:
         return self._conn.execute(sql, params).fetchall()
 
+    def query_df(self, sql: str, params: tuple = ()):
+        return self._conn.execute(sql, params).fetchdf()
+
     def _upsert(
         self, table: str, columns: tuple[str, ...], rows: Iterable[dict]
     ) -> int:
-        values = [tuple(row[column] for column in columns) for row in rows]
-        if not values:
+        rows = list(rows)
+        if not rows:
             return 0
-        placeholders = ", ".join("?" for _ in columns)
-        self._conn.executemany(
+        data = {}
+        for column in columns:
+            values = [row[column] for row in rows]
+            if column in TIMESTAMP_COLUMNS:
+                data[column] = pd.to_datetime(values, utc=True)
+            else:
+                data[column] = pd.Series(values, dtype=object)
+        frame = pd.DataFrame(data)
+        self._conn.execute(
             f"INSERT OR REPLACE INTO {table} ({', '.join(columns)}) "
-            f"VALUES ({placeholders})",
-            values,
+            f"SELECT {', '.join(columns)} FROM frame"
         )
-        return len(values)
+        return len(rows)
 
     def upsert_meter_agreements(self, rows: Iterable[dict]) -> int:
         return self._upsert("meter_agreements", METER_AGREEMENT_COLUMNS, rows)

@@ -48,6 +48,7 @@ def run_sync(
     backfill_from: datetime | None = None,
     consumption_days: int = DEFAULT_CONSUMPTION_DAYS,
     overlap_days: int = DEFAULT_OVERLAP_DAYS,
+    extra_tariffs: list[tuple[str, str]] | None = None,
 ) -> SyncResult:
     account = account_number or settings.octopus_account_number
     if not account:
@@ -66,6 +67,7 @@ def run_sync(
             backfill_from=backfill_from,
             consumption_days=consumption_days,
             overlap_days=overlap_days,
+            extra_tariffs=extra_tariffs,
         )
 
 
@@ -77,6 +79,7 @@ def sync_all(
     backfill_from: datetime | None = None,
     consumption_days: int = DEFAULT_CONSUMPTION_DAYS,
     overlap_days: int = DEFAULT_OVERLAP_DAYS,
+    extra_tariffs: list[tuple[str, str]] | None = None,
     now: datetime | None = None,
 ) -> SyncResult:
     now = now or _utcnow()
@@ -90,7 +93,10 @@ def sync_all(
             asdict(agreement) for agreement in agreements
         )
         meters = sorted({(a.mpan, a.serial_number) for a in agreements})
-        tariffs = sorted({(a.product_code, a.tariff_code) for a in agreements})
+        tariffs = sorted(
+            {(a.product_code, a.tariff_code) for a in agreements}
+            | set(extra_tariffs or [])
+        )
 
         for mpan, serial_number in meters:
             result.readings += _sync_consumption(

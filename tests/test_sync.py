@@ -205,3 +205,15 @@ def test_run_sync_requires_account_number() -> None:
 def test_run_sync_requires_api_key() -> None:
     with pytest.raises(SyncError, match="API key"):
         run_sync(make_settings(octopus_api_key=None))
+
+
+def test_extra_tariffs_are_synced(db: Database) -> None:
+    client = StubClient()
+
+    result = sync_all(
+        client, db, "A-12345678", now=NOW, extra_tariffs=[("PROD-X", "TARIFF-X")]
+    )
+
+    assert result.rates == 6
+    products = {row[0] for row in db.query("SELECT DISTINCT product_code FROM rates")}
+    assert products == {"AGILE-24-04-03", "PROD-X"}

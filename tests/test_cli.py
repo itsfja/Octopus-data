@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import helpers
 import octopus_data.cli as cli_module
 from octopus_data import __version__
 from octopus_data.cli import main
@@ -117,3 +118,93 @@ def test_sync_passes_cli_arguments(clean_env: None, monkeypatch) -> None:
     assert captured["backfill_from"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert captured["consumption_days"] == 30
     assert captured["overlap_days"] == 5
+
+
+def test_sync_extra_tariff_parsing(clean_env: None, monkeypatch) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+    captured = {}
+    monkeypatch.setattr(
+        cli_module,
+        "run_sync",
+        lambda settings, **kwargs: captured.update(kwargs) or SyncResult(),
+    )
+
+    assert main(["sync", "--extra-tariff", "PROD-X:TARIFF-X"]) == 0
+
+    assert captured["extra_tariffs"] == [("PROD-X", "TARIFF-X")]
+
+
+def test_sync_invalid_extra_tariff(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["sync", "--extra-tariff", "bad"]) == 2
+
+    assert "PRODUCT:TARIFF" in capsys.readouterr().err
+
+
+def test_products_requires_api_key(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["products"]) == 2
+
+    assert "OCTOPUS_API_KEY" in capsys.readouterr().err
+
+
+def test_products_lists(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+
+    class StubClient:
+        def __init__(self, api_key: str) -> None:
+            pass
+
+        def list_products(self, search=None):
+            return iter([{"code": "AGILE-24-04-03", "full_name": "Agile 2024"}])
+
+    monkeypatch.setattr(cli_module, "OctopusClient", StubClient)
+
+    assert main(["products", "--search", "agile"]) == 0
+
+    assert "AGILE-24-04-03: Agile 2024" in capsys.readouterr().out
+
+
+def test_analyse_list(clean_env: None, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["analyse", "--list"]) == 0
+
+    out = capsys.readouterr().out
+    assert "tariff_compare" in out
+    assert "solar_sizing" in out
+    assert "load_shift" in out
+
+
+def test_analyse_unknown_module(
+    clean_env: None, tmp_path, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OCTOPUS_DB_PATH", str(tmp_path / "x.duckdb"))
+
+    assert main(["analyse", "nope"]) == 2
+
+    assert "Unknown analysis module" in capsys.readouterr().err
+
+
+def test_analyse_tariff_compare(
+    clean_env: None, tmp_path, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "analysis.duckdb"
+    helpers.make_analysis_db(db_path).close()
+    monkeypatch.setenv("OCTOPUS_DB_PATH", str(db_path))
+
+    assert main(["analyse", "tariff_compare"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Tariff comparison" in out
+    assert helpers.TARIFF_B in out
+
+
+def test_analyse_requires_module(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["analyse"]) == 2
+
+    assert "name a module" in capsys.readouterr().err
