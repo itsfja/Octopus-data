@@ -1,0 +1,17 @@
+.env
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.csv
+data/
+exports/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.streamlit/
