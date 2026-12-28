@@ -114,7 +114,6 @@ class OctopusClient:
 
     def iter_consumption(
         self,
-        account_number: str,
         mpan: str,
         serial_number: str,
         *,
@@ -122,13 +121,19 @@ class OctopusClient:
         period_to: datetime | None = None,
         page_size: int = DEFAULT_PAGE_SIZE,
     ) -> Iterator[dict]:
+        """Half-hourly consumption for a meter.
+
+        Endpoint per the official docs:
+        /v1/electricity-meter-points/{mpan}/meters/{serial}/consumption/
+        Export MPANs report exported energy as "consumption".
+        """
         params: dict[str, Any] = {"page_size": page_size, "order_by": "period"}
         if period_from is not None:
             params["period_from"] = period_from.isoformat()
         if period_to is not None:
             params["period_to"] = period_to.isoformat()
         return self.iter_results(
-            f"/accounts/{account_number}/electricity/{mpan}/{serial_number}/consumption/",
+            f"/electricity-meter-points/{mpan}/meters/{serial_number}/consumption/",
             params,
         )
 
@@ -178,6 +183,7 @@ def extract_meter_agreements(account: dict) -> list[MeterAgreement]:
     for property_ in account.get("properties", []):
         for point in property_.get("electricity_meter_points", []):
             mpan = point.get("mpan")
+            is_export = point.get("is_export")
             serials = [
                 meter.get("serial_number") for meter in point.get("meters", [])
             ]
@@ -186,6 +192,10 @@ def extract_meter_agreements(account: dict) -> list[MeterAgreement]:
                 product_code = agreement.get("product_code") or derive_product_code(
                     tariff_code
                 )
+                if is_export is not None:
+                    direction = "export" if is_export else "import"
+                else:
+                    direction = classify_direction(tariff_code)
                 for serial in serials:
                     agreements.append(
                         MeterAgreement(
@@ -195,7 +205,7 @@ def extract_meter_agreements(account: dict) -> list[MeterAgreement]:
                             tariff_code=tariff_code,
                             valid_from=parse_dt(agreement.get("valid_from")),
                             valid_to=parse_dt(agreement.get("valid_to")),
-                            direction=classify_direction(tariff_code),
+                            direction=direction,
                         )
                     )
     return agreements
