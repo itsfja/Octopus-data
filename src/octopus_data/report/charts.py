@@ -28,11 +28,14 @@ def _style(fig: go.Figure, title: str) -> go.Figure:
 
 
 def tariff_comparison_figure(df: pd.DataFrame) -> go.Figure:
+    if "ranked" in df.columns:
+        df = df[df["ranked"] | (df["category"] == "current")]
     df = df.sort_values("total_cost_gbp")
     fig = px.bar(
         df,
         x="tariff_code",
         y="total_cost_gbp",
+        color="category" if "category" in df.columns else None,
         text_auto=".2f",
         hover_data=["unit_cost_gbp", "standing_cost_gbp", "kwh", "vs_actual_pct"],
         labels={
@@ -41,7 +44,6 @@ def tariff_comparison_figure(df: pd.DataFrame) -> go.Figure:
             "vs_actual_pct": "vs actual (%)",
         },
     )
-    fig.update_traces(marker_color="#1f77b4")
     return _style(fig, "Total cost by tariff for your actual usage")
 
 

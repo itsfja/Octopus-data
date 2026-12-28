@@ -234,8 +234,11 @@ What is inside:
 
 - **Overview** — your current tariff, consumption, estimated cost and average
   price for the selected period, plus a daily usage/cost chart.
-- **Tariff comparison** — what your actual usage cost on your tariff vs every
-  tracked alternative, with savings highlighted.
+- **Tariff comparison** — what your actual usage cost on your tariff vs
+  alternatives you could actually switch to. Only tariffs with complete price
+  data are ranked; old tariffs from your own history and tariffs with partial
+  data are labelled and excluded, so a cheap-looking tariff from 2020 can't
+  produce a misleading "switch and save" recommendation.
 - **Solar panel sizing** — adjust system size, yield, export rate and install
   cost; see self-consumption, export income and payback update live.
 - **Load shifting opportunities** — your usage vs prices by half-hour, spend by
@@ -292,7 +295,8 @@ re-run the `pip install` line.)
 | Every consumption endpoint returns `404`, but rates download fine | Fixed in **0.4.3** — the consumption endpoint is `/v1/electricity-meter-points/<MPAN>/meters/<serial>/consumption/` (per the [official docs](https://docs.octopus.energy/rest/guides/endpoints/)). Update: `git pull`, `pip install -e ".[dev]"`, then re-run `octopus sync`. `octopus diagnose` should now report OK for your meters. |
 | Dashboard says "No database found yet" | Run `octopus sync` first, and check `octopus info` points at the database you expect. |
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
-| `tariff_compare` warns about incomplete rate coverage | Some tariffs have no prices for part of your history. Backfill earlier with `--from`, or ignore alternatives with the warning. |
+| `tariff_compare` says tariffs were excluded from ranking | They have incomplete price data, so their apparent costs would be misleading — this is expected for old tariffs. Backfill earlier with `--from` if you want them included, or track current alternatives with `--extra-tariff`. |
+| Tariff comparison recommends an old tariff that looks suspiciously cheap | Fixed in **0.4.4**: only switchable alternatives with complete rate data are ranked; historical and partial-data tariffs are excluded. Update: `git pull`, `pip install -e ".[dev]"`, then re-run the analysis. |
 | DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |
 | PowerShell: "running scripts is disabled" | Use Command Prompt and `.venv\Scripts\activate.bat` instead (step 3). |
 | First sync is slow | Normal — it downloads half-hourly history. Later syncs only fetch recent data. |
