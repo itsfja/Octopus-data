@@ -16,7 +16,7 @@ Tariff rates, cost calculations, account agreements, solar generation, and scena
 
 ## Requirements
 
-- R 4.3 or newer; the verification run used R 4.5.0.
+- R 4.6.2 exactly; the lockfile and verification run use this version.
 - An Octopus API key with read access to the relevant meters.
 - A writable data directory. The default is `R:/Octopus`.
 - The following Windows user environment variables:
@@ -38,17 +38,17 @@ This walkthrough assumes no previous experience with R, RStudio, or Git. It uses
 
 ### 1. Install R
 
-1. Open the [R for Windows download page](https://cran.r-project.org/bin/windows/base/).
-2. Download and run the installer. The default options are suitable for this project.
+1. Download **R 4.6.2** from the [R for Windows download page](https://cran.r-project.org/bin/windows/base/). If that page offers a newer version, select R 4.6.2 from the [previous R for Windows releases](https://cran.r-project.org/bin/windows/base/old/).
+2. Run the installer with the default options, including the recommended packages.
 3. Start R once to confirm that it opens. In its console, enter:
 
    ```r
    R.version.string
    ```
 
-   You should see text beginning with `R version`. You can then close R.
+   You should see text beginning with `R version 4.6.2`. You can then close R.
 
-The project was verified with R 4.5.0. A newer version may work; if package restoration fails because of your R version, install R 4.5.0 from the [previous R for Windows releases](https://cran.r-project.org/bin/windows/base/old/) and repeat this section.
+The lockfile requires R 4.6.2; do not combine it with R 4.5.0 or earlier. The default R installation includes recommended packages such as `lattice`, `MASS`, `Matrix`, `mgcv`, and `nlme`. The project uses those bundled versions instead of pinning older copies that might require compilation.
 
 ### 2. Install RStudio and `renv`
 
@@ -84,7 +84,7 @@ The project was verified with R 4.5.0. A newer version may work; if package rest
    renv::restore()
    ```
 
-7. Wait for all packages to install. This can take several minutes on the first run. Do not interrupt the process. Most Windows systems download prebuilt packages and do not need additional build tools. If an error explicitly reports missing compilation tools, install [Rtools for Windows](https://cran.r-project.org/bin/windows/Rtools/), restart RStudio, and run `renv::restore()` again.
+7. Wait for all packages to install. This can take several minutes on the first run. With R 4.6.2 and the current lockfile, packages should install as prebuilt binaries; Rtools should not be needed.
 8. Confirm the restoration with:
 
    ```r
@@ -92,6 +92,8 @@ The project was verified with R 4.5.0. A newer version may work; if package rest
    ```
 
    If packages are listed as missing, run `renv::restore()` again and read any error message before continuing.
+
+If the log says the lockfile was generated with R 4.5.0, or tries to compile `lattice`, `MASS`, `Matrix`, `mgcv`, or `nlme`, stop: you have an older project ZIP. Download the current project and follow the lockfile-mismatch instructions in **Troubleshooting** rather than installing Rtools to compile the old packages.
 
 ### 4. Set the Windows environment variables
 
@@ -171,7 +173,8 @@ The tests use synthetic data and temporary databases. They do not call Octopus a
 | --- | --- |
 | `there is no package called 'renv'` | In a fresh RStudio session, run `install.packages("renv")`, then reopen the project. |
 | `Missing packages` from the setup check | Run `renv::restore()` in the Console and wait for it to finish. |
-| Package compilation fails | Install [Rtools for Windows](https://cran.r-project.org/bin/windows/Rtools/), restart RStudio, and restore again. Prebuilt packages normally avoid this step. |
+| Lockfile generated with R 4.5.0, or `make` not found while installing `lattice`, `MASS`, `Matrix`, `mgcv`, or `nlme` | Close R and download the current project ZIP, which contains the R 4.6.2 lockfile. Prefer extracting it into a new folder. If reusing the same folder, delete only the generated `renv/library` and `renv/staging` folders; keep `renv/activate.R`, `renv/settings.json`, and `renv.lock`. Reopen the project and run `renv::restore()`. Do not install Rtools to compile the old lockfile. |
+| A different package genuinely requires source compilation | Confirm `R.version.string` reports R 4.6.2 and that you downloaded the current project. If so, install the matching [Rtools for Windows](https://cran.r-project.org/bin/windows/Rtools/), restart RStudio, and restore again. |
 | `cannot open file 'source_modules.R'` or `scripts/...` not found | You are not in the project folder. Reopen `Octopus-data.Rproj`, then check `getwd()` and `list.files()`. |
 | `Octopus_API_KEY is not set` | Add the variable through Windows as described above, then fully restart RStudio. |
 | `No import or export meter variables are set` | Set a complete import or export MPAN/serial pair with the exact names in **Requirements**, then restart RStudio. |
