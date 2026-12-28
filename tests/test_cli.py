@@ -1,20 +1,27 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
+import octopus_data.cli as cli_module
 from octopus_data import __version__
 from octopus_data.cli import main
+from octopus_data.sync import SyncResult
+
+ENV_VARS = (
+    "OCTOPUS_API_KEY",
+    "OCTOPUS_ACCOUNT_NUMBER",
+    "OCTOPUS_DATA_DIR",
+    "OCTOPUS_DB_PATH",
+    "LOG_LEVEL",
+)
 
 
 @pytest.fixture
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
-    for name in (
-        "OCTOPUS_API_KEY",
-        "OCTOPUS_DATA_DIR",
-        "OCTOPUS_DB_PATH",
-        "LOG_LEVEL",
-    ):
+    for name in ENV_VARS:
         monkeypatch.delenv(name, raising=False)
 
 
@@ -31,6 +38,7 @@ def test_info_without_api_key(clean_env: None, capsys: pytest.CaptureFixture[str
 
     out = capsys.readouterr().out
     assert "API key:     NOT set" in out
+    assert "account:     NOT set" in out
     assert "database:" in out
 
 
@@ -38,11 +46,13 @@ def test_info_with_api_key_does_not_leak_secret(
     clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("OCTOPUS_API_KEY", "super-secret")
+    monkeypatch.setenv("OCTOPUS_ACCOUNT_NUMBER", "A-12345678")
 
     assert main(["info"]) == 0
 
     out = capsys.readouterr().out
     assert "API key:     set" in out
+    assert "account:     A-12345678" in out
     assert "super-secret" not in out
 
 
@@ -50,3 +60,60 @@ def test_no_command_prints_help(clean_env: None, capsys: pytest.CaptureFixture[s
     assert main([]) == 0
 
     assert "usage: octopus" in capsys.readouterr().out
+
+
+def test_sync_without_account_fails_cleanly(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["sync"]) == 2
+
+    assert "account number" in capsys.readouterr().err
+
+
+def test_sync_success(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+    monkeypatch.setenv("OCTOPUS_ACCOUNT_NUMBER", "A-12345678")
+    monkeypatch.setattr(
+        cli_module, "run_sync", lambda settings, **kwargs: SyncResult(1, 2, 3)
+    )
+
+    assert main(["sync"]) == 0
+
+    assert "sync complete: 1 meter agreements, 2 readings, 3 rates" in (
+        capsys.readouterr().out
+    )
+
+
+def test_sync_passes_cli_arguments(clean_env: None, monkeypatch) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+    captured = {}
+
+    def fake_run_sync(settings, **kwargs):
+        captured.update(kwargs)
+        return SyncResult()
+
+    monkeypatch.setattr(cli_module, "run_sync", fake_run_sync)
+
+    assert (
+        main(
+            [
+                "sync",
+                "--account",
+                "A-999",
+                "--from",
+                "2026-01-01",
+                "--consumption-days",
+                "30",
+                "--overlap-days",
+                "5",
+            ]
+        )
+        == 0
+    )
+
+    assert captured["account_number"] == "A-999"
+    assert captured["backfill_from"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert captured["consumption_days"] == 30
+    assert captured["overlap_days"] == 5

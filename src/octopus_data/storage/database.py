@@ -1,0 +1,155 @@
+"""DuckDB storage layer: schema, upserts and sync state."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+
+import duckdb
+
+logger = logging.getLogger(__name__)
+
+SCHEMA_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS meter_agreements (
+        mpan VARCHAR NOT NULL,
+        serial_number VARCHAR NOT NULL,
+        product_code VARCHAR NOT NULL,
+        tariff_code VARCHAR NOT NULL,
+        valid_from TIMESTAMPTZ NOT NULL,
+        valid_to TIMESTAMPTZ,
+        PRIMARY KEY (mpan, serial_number, product_code, tariff_code, valid_from)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS readings (
+        mpan VARCHAR NOT NULL,
+        serial_number VARCHAR NOT NULL,
+        interval_start TIMESTAMPTZ NOT NULL,
+        interval_end TIMESTAMPTZ,
+        consumption_kwh DOUBLE,
+        PRIMARY KEY (mpan, serial_number, interval_start)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rates (
+        product_code VARCHAR NOT NULL,
+        tariff_code VARCHAR NOT NULL,
+        rate_type VARCHAR NOT NULL,
+        valid_from TIMESTAMPTZ NOT NULL,
+        valid_to TIMESTAMPTZ,
+        value_exc_vat DOUBLE,
+        value_inc_vat DOUBLE,
+        PRIMARY KEY (product_code, tariff_code, rate_type, valid_from)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sync_state (
+        sync_key VARCHAR PRIMARY KEY,
+        high_water TIMESTAMPTZ NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS sync_runs (
+        started_at TIMESTAMPTZ PRIMARY KEY,
+        finished_at TIMESTAMPTZ,
+        status VARCHAR NOT NULL,
+        details VARCHAR
+    )
+    """,
+]
+
+METER_AGREEMENT_COLUMNS = (
+    "mpan",
+    "serial_number",
+    "product_code",
+    "tariff_code",
+    "valid_from",
+    "valid_to",
+)
+READING_COLUMNS = (
+    "mpan",
+    "serial_number",
+    "interval_start",
+    "interval_end",
+    "consumption_kwh",
+)
+RATE_COLUMNS = (
+    "product_code",
+    "tariff_code",
+    "rate_type",
+    "valid_from",
+    "valid_to",
+    "value_exc_vat",
+    "value_inc_vat",
+)
+
+
+class Database:
+    def __init__(self, path: str | Path) -> None:
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = duckdb.connect(self.path)
+        for statement in SCHEMA_STATEMENTS:
+            self._conn.execute(statement)
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def __enter__(self) -> "Database":
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def query(self, sql: str, params: tuple = ()) -> list[tuple]:
+        return self._conn.execute(sql, params).fetchall()
+
+    def _upsert(
+        self, table: str, columns: tuple[str, ...], rows: Iterable[dict]
+    ) -> int:
+        values = [tuple(row[column] for column in columns) for row in rows]
+        if not values:
+            return 0
+        placeholders = ", ".join("?" for _ in columns)
+        self._conn.executemany(
+            f"INSERT OR REPLACE INTO {table} ({', '.join(columns)}) "
+            f"VALUES ({placeholders})",
+            values,
+        )
+        return len(values)
+
+    def upsert_meter_agreements(self, rows: Iterable[dict]) -> int:
+        return self._upsert("meter_agreements", METER_AGREEMENT_COLUMNS, rows)
+
+    def upsert_readings(self, rows: Iterable[dict]) -> int:
+        return self._upsert("readings", READING_COLUMNS, rows)
+
+    def upsert_rates(self, rows: Iterable[dict]) -> int:
+        return self._upsert("rates", RATE_COLUMNS, rows)
+
+    def get_high_water(self, sync_key: str) -> datetime | None:
+        rows = self.query(
+            "SELECT high_water FROM sync_state WHERE sync_key = ?", (sync_key,)
+        )
+        return rows[0][0] if rows else None
+
+    def set_high_water(self, sync_key: str, value: datetime) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO sync_state (sync_key, high_water, updated_at) "
+            "VALUES (?, ?, ?)",
+            (sync_key, value, datetime.now(timezone.utc)),
+        )
+
+    def record_run(
+        self, started_at: datetime, finished_at: datetime, status: str, details: str
+    ) -> None:
+        self._conn.execute(
+            "INSERT OR REPLACE INTO sync_runs "
+            "(started_at, finished_at, status, details) VALUES (?, ?, ?, ?)",
+            (started_at, finished_at, status, details),
+        )
