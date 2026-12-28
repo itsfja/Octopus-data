@@ -131,6 +131,29 @@ class FailingRatesClient(StubClient):
         return super().iter_unit_rates(product_code, tariff_code, **kwargs)
 
 
+class NullRateClient(StubClient):
+    def iter_unit_rates(self, product_code, tariff_code, **kwargs):
+        rows = copy.deepcopy(UNIT_RATES)
+        rows.append(
+            {
+                "value_exc_vat": 1.0,
+                "value_inc_vat": 1.0,
+                "valid_from": None,
+                "valid_to": None,
+            }
+        )
+        return iter(rows)
+
+
+class NullReadingClient(StubClient):
+    def iter_consumption(self, account_number, mpan, serial_number, **kwargs):
+        rows = copy.deepcopy(CONSUMPTION)
+        rows.append(
+            {"consumption": 1.0, "interval_start": None, "interval_end": None}
+        )
+        return iter(rows)
+
+
 @pytest.fixture
 def db(tmp_path):
     database = Database(tmp_path / "test.duckdb")
@@ -276,3 +299,19 @@ def test_rate_failure_does_not_abort_sync(db: Database) -> None:
     assert db.query(
         "SELECT COUNT(*) FROM rates WHERE product_code = 'PROD-X'"
     ) == [(1,)]
+
+
+def test_rates_without_valid_from_are_skipped(db: Database) -> None:
+    result = sync_all(NullRateClient(), db, "A-12345678", now=NOW)
+
+    assert result.errors == 0
+    assert result.rates == 3
+    assert db.query("SELECT COUNT(*) FROM rates") == [(3,)]
+
+
+def test_readings_without_interval_start_are_skipped(db: Database) -> None:
+    result = sync_all(NullReadingClient(), db, "A-12345678", now=NOW)
+
+    assert result.errors == 0
+    assert result.readings == 2
+    assert db.query("SELECT COUNT(*) FROM readings") == [(2,)]

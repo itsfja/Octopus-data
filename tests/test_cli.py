@@ -8,6 +8,7 @@ import helpers
 import octopus_data.cli as cli_module
 from octopus_data import __version__
 from octopus_data.cli import main
+from octopus_data.sources.octopus_api import OctopusApiError
 from octopus_data.sync import SyncResult
 
 ENV_VARS = (
@@ -226,6 +227,65 @@ def test_sync_reports_errors(
     out = capsys.readouterr().out
     assert "sync complete: 1 meter agreements, 2 readings, 3 rates" in out
     assert "2 errors" in out
+
+
+def test_diagnose_requires_credentials(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["diagnose"]) == 2
+
+    assert "OCTOPUS_API_KEY" in capsys.readouterr().err
+
+
+def test_diagnose_lists_meters_and_probes_endpoints(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OCTOPUS_API_KEY", "key")
+    monkeypatch.setenv("OCTOPUS_ACCOUNT_NUMBER", "A-12345678")
+
+    class StubClient:
+        def __init__(self, api_key: str) -> None:
+            pass
+
+        def get_account(self, account_number: str) -> dict:
+            return {
+                "properties": [
+                    {
+                        "electricity_meter_points": [
+                            {
+                                "mpan": "123",
+                                "meters": [
+                                    {"serial_number": "GOOD"},
+                                    {"serial_number": "BAD"},
+                                ],
+                                "agreements": [
+                                    {
+                                        "tariff_code": "E-1R-AGILE-24-04-03-L",
+                                        "valid_from": "2026-01-01T00:00:00Z",
+                                        "valid_to": None,
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+
+        def iter_consumption(self, account, mpan, serial_number, **kwargs):
+            if serial_number == "BAD":
+                raise OctopusApiError("404 not found")
+            return iter([{"consumption": 0.5}])
+
+    monkeypatch.setattr(cli_module, "OctopusClient", StubClient)
+
+    assert main(["diagnose"]) == 0
+
+    out = capsys.readouterr().out
+    assert "meter/MPAN combinations: 2" in out
+    assert "123 / GOOD" in out
+    assert "consumption endpoint: OK" in out
+    assert "123 / BAD" in out
+    assert "consumption endpoint: FAILED" in out
 
 
 def test_report_launches_streamlit(clean_env: None, monkeypatch) -> None:

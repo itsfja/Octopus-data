@@ -6,7 +6,7 @@ import argparse
 import subprocess
 import sys
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Any
 
@@ -15,7 +15,11 @@ from octopus_data.analysis import AnalysisError
 from octopus_data.analysis import registry as analysis_registry
 from octopus_data.config import load_settings
 from octopus_data.logging import setup_logging
-from octopus_data.sources.octopus_api import OctopusApiError, OctopusClient
+from octopus_data.sources.octopus_api import (
+    OctopusApiError,
+    OctopusClient,
+    extract_meter_agreements,
+)
 from octopus_data.storage.database import Database
 from octopus_data.sync import (
     DEFAULT_CONSUMPTION_DAYS,
@@ -93,6 +97,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY=VALUE",
         help="Module-specific parameter, e.g. --set system_size_kwp=6 (repeatable).",
+    )
+
+    diagnose_parser = subparsers.add_parser(
+        "diagnose",
+        help="List discovered meters and probe each consumption endpoint.",
+    )
+    diagnose_parser.add_argument(
+        "--account",
+        help="Octopus account number (default: OCTOPUS_ACCOUNT_NUMBER from .env).",
     )
 
     report_parser = subparsers.add_parser(
@@ -228,6 +241,65 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name, table in result.tables.items():
             print(f"\n-- {name} --")
             print(table.to_string(index=False))
+        return 0
+
+    if args.command == "diagnose":
+        account = args.account or settings.octopus_account_number
+        if not settings.octopus_api_key or not account:
+            print(
+                "diagnose failed: set OCTOPUS_API_KEY and OCTOPUS_ACCOUNT_NUMBER "
+                "in .env first.",
+                file=sys.stderr,
+            )
+            return 2
+        client = OctopusClient(settings.octopus_api_key)
+        try:
+            payload = client.get_account(account)
+        except OctopusApiError as exc:
+            print(f"diagnose failed: {exc}", file=sys.stderr)
+            return 2
+        agreements = extract_meter_agreements(payload)
+        pairs = sorted(
+            {
+                (a.mpan, a.serial_number)
+                for a in agreements
+                if a.mpan and a.serial_number
+            }
+        )
+        print(f"account: {account}")
+        print(f"meter agreements: {len(agreements)}")
+        print(f"meter/MPAN combinations: {len(pairs)}")
+        now = datetime.now(timezone.utc)
+        for mpan, serial_number in pairs:
+            pair_agreements = [
+                a
+                for a in agreements
+                if a.mpan == mpan and a.serial_number == serial_number
+            ]
+            current = sorted(
+                {a.tariff_code for a in pair_agreements if a.valid_to is None}
+            )
+            directions = sorted({a.direction for a in pair_agreements})
+            print(f"\n{mpan} / {serial_number} [{', '.join(directions)}]")
+            print(f"  current tariffs: {', '.join(current) or 'none'}")
+            print(f"  historical agreements: {len(pair_agreements)}")
+            try:
+                sample = list(
+                    islice(
+                        client.iter_consumption(
+                            account,
+                            mpan,
+                            serial_number,
+                            period_from=now - timedelta(days=1),
+                            period_to=now,
+                            page_size=1,
+                        ),
+                        1,
+                    )
+                )
+                print(f"  consumption endpoint: OK ({len(sample)} sample row)")
+            except OctopusApiError as exc:
+                print(f"  consumption endpoint: FAILED: {exc}")
         return 0
 
     if args.command == "report":
