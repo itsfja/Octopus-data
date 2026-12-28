@@ -225,4 +225,5 @@ def test_report_launches_streamlit(clean_env: None, monkeypatch) -> None:
     assert "streamlit" in command
     assert "run" in command
     assert "8502" in command
+    assert "localhost" in command
     assert any(part.endswith("app.py") for part in command)

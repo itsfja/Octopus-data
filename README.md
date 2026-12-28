@@ -1,142 +1,313 @@
 # Octopus-data
 
-Consume, store, analyse and visualise your Octopus Energy electricity data —
-with a view to answering questions like *is my tariff right for me?*, *would
-more solar panels pay off?* and *how could I use my tariff better?*.
+A personal energy dashboard that answers questions about your Octopus Energy
+electricity supply:
 
-## Architecture
+- **Is my tariff still the right one for me?** — compares what you actually paid
+  with what your usage would have cost on other tariffs.
+- **Would more solar panels pay off?** — estimates generation, self-consumption,
+  export income and payback for different system sizes.
+- **Could I use my tariff better?** — shows when you use power vs when it is
+  expensive, and what shifting usage could save.
 
-The project is deliberately modular, in four layers:
+Everything runs **locally on your own computer**. Your data and API key never
+leave your machine.
 
+---
+
+## What you will end up with
+
+1. A database on your computer (a single file, e.g. `R:\OctopusData\octopus.duckdb`)
+   containing your half-hourly consumption and tariff prices.
+2. A command `octopus sync` that downloads the latest data (run it anytime).
+3. A command `octopus report` that opens an interactive dashboard in your
+   browser with graphs, comparisons and "points of interest".
+
+The guide below assumes **no prior experience**. Follow the steps in order and
+check the "You should see…" checkpoints. Windows instructions are given first
+(because your data lives on `R:`); macOS/Linux alternatives are included.
+
+---
+
+## Step 1 — Install Python
+
+You need **Python 3.11 or newer**.
+
+1. Go to <https://www.python.org/downloads/> and download the installer.
+2. Run it. **On Windows, tick the box "Add Python to PATH" before clicking
+   Install** — this is the step people most often miss.
+3. Open a **terminal**:
+   - Windows: press `Win`, type `PowerShell`, press Enter.
+   - macOS: open **Terminal** from Applications → Utilities.
+   - Linux: press `Ctrl+Alt+T`.
+4. Check Python is available. Windows:
+
+   ```powershell
+   py --version
+   ```
+
+   macOS/Linux:
+
+   ```bash
+   python3 --version
+   ```
+
+   **You should see:** `Python 3.11.x`, `3.12.x` or newer. If you get an error,
+   Python is not installed correctly — repeat step 1 and make sure "Add Python
+   to PATH" was ticked.
+
+## Step 2 — Get the code
+
+Either clone the repository (if you use Git):
+
+```powershell
+cd \
+# choose a folder you like, e.g. your home directory
+git clone https://github.com/itsfja/Octopus-data.git
+cd Octopus-data
 ```
-src/octopus_data/
-├── config.py      # Settings from environment / .env
-├── logging.py     # Logging setup
-├── cli.py         # `octopus` command line entry point
-├── sources/       # Ingestion adapters: Octopus API, CSV, solar, weather, ...
-├── storage/       # DuckDB storage: schema and normalized tables
-├── analysis/      # Independent analysis modules (registry-based)
-└── report/        # Presentation: Streamlit dashboard, exported reports
-```
 
-- **Sources** each produce normalized tables; adding a data provider means
-  adding one adapter, not changing the rest.
-- **Storage** is DuckDB: raw JSON landing zone plus normalized tables
-  (`readings`, `rates`, `products`), with idempotent upserts.
-- **Analysis** modules answer one question each (`tariff_compare`,
-  `solar_sizing`, `load_shift`, ...). New question = new module.
-- **Report** only consumes analysis outputs, so front ends can change
-  independently of the data logic.
+…or download it as a ZIP from
+<https://github.com/itsfja/Octopus-data> (**Code → Download ZIP**), extract it,
+and open a terminal **inside the extracted folder** (on Windows: hold `Shift`,
+right-click the folder → "Open in Terminal").
 
-## Roadmap
+**Checkpoint:** running `dir` (Windows) or `ls` (macOS/Linux) in this folder
+shows files including `README.md`, `pyproject.toml` and `.env.example`.
+All commands below are run from this folder.
 
-1. **Scaffold** (merged): package layout, config, CLI, tests, CI.
-2. **Ingestion** (merged): Octopus API client, backfill + incremental sync, `octopus sync`.
-3. **Analysis** (merged): module registry + tariff comparison, solar sizing, load shifting.
-4. **Reporting** (this PR): Streamlit dashboard with graphs and points of interest.
-5. **Hardening**: full test suite, docs, scheduled refresh script.
+## Step 3 — Create a virtual environment and install
 
-## Setup (local machine)
+A virtual environment (`.venv`) is an isolated Python workspace for this
+project. You only do this step **once**.
 
-```bash
-python -m venv .venv
-. .venv/bin/activate          # Windows: .venv\Scripts\activate
+**Windows (PowerShell):**
+
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-cp .env.example .env          # Windows: copy .env.example .env
-# edit .env: add your Octopus API key and set OCTOPUS_DATA_DIR (e.g. R:\OctopusData)
 ```
 
-Configuration is via environment variables (see `.env.example`):
+**Windows (Command Prompt)** — use this instead if PowerShell refuses to
+activate (execution policy error):
 
-| Variable                 | Default               | Purpose                          |
-| ------------------------ | --------------------- | -------------------------------- |
-| `OCTOPUS_API_KEY`        | —                     | Octopus Energy API key (secret)  |
-| `OCTOPUS_ACCOUNT_NUMBER` | —                     | Account number (e.g. `A-12345678`) |
-| `OCTOPUS_DATA_DIR`       | `./data`              | Data directory (e.g. `R:\...`)   |
-| `OCTOPUS_DB_PATH`        | `<data_dir>/octopus.duckdb` | DuckDB database file      |
-| `LOG_LEVEL`              | `INFO`                | Logging verbosity                |
-
-`.env`, the DuckDB file and all exports are gitignored — data and secrets
-stay on your machine.
-
-## Usage
-
-```bash
-octopus --version
-octopus info       # show config and data locations (never prints the API key)
-octopus sync       # sync account, consumption and tariff data into DuckDB
+```bat
+py -m venv .venv
+.venv\Scripts\activate.bat
+pip install -e ".[dev]"
 ```
 
-## Syncing data
-
-`octopus sync` pulls your account details, meter agreements, half-hourly
-consumption and tariff rates (unit rates + standing charges) from the Octopus
-API into DuckDB. Tables: `meter_agreements`, `readings`, `rates`, `sync_state`,
-`sync_runs`.
-
-- **First run** fetches all published rates and the last 7 days of consumption
-  (`--consumption-days` to change).
-- **Later runs** are incremental: each meter/tariff has a high-water mark in
-  `sync_state`, and the last 2 days (`--overlap-days`) are re-fetched to catch
-  late-arriving data. Upserts make this idempotent.
-- **Backfill** further history with `octopus sync --from 2025-01-01`.
-- Use `octopus sync --account A-12345678` to override the configured account.
-- **Track alternative tariffs** for comparison with
-  `octopus sync --extra-tariff PRODUCT_CODE:TARIFF_CODE` (repeatable). Find
-  product codes with `octopus products --search agile`; tariff codes are listed
-  on the product pages at https://developer.octopus.energy.
-
-## Analysis
+**macOS/Linux:**
 
 ```bash
-octopus analyse --list                                  # available modules
-octopus analyse tariff_compare                          # actual vs tracked tariffs
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+**You should see:** some `Successfully installed ...` lines ending with your
+package (`octopus-data`) being installed. The install pulls in DuckDB, pandas,
+Streamlit and Plotly, so it may take a minute.
+
+> **Every time you open a new terminal for this project**, re-run the activate
+> line (e.g. `.venv\Scripts\Activate.ps1` on Windows) before using `octopus`.
+> You do **not** need to re-run `pip install` unless the code was updated.
+
+## Step 4 — Get your Octopus API key and account number
+
+You need two things from Octopus:
+
+1. **API key** — sign in to your Octopus Energy online account, open your
+   account/settings pages and look for **"API access"** or **"Developer
+   settings"**, then generate a key. If you cannot find it, the official docs at
+   <https://developer.octopus.energy/> describe the current location. Keep the
+   key private — it gives access to your account data.
+2. **Account number** — formatted like `A-12345678`. It is on your electricity
+   bill/statement and shown in your online account.
+
+## Step 5 — Create your `.env` configuration file
+
+Settings live in a file called `.env` in the project folder. It is
+git-ignored, so secrets in it are never uploaded.
+
+**Windows:**
+
+```powershell
+copy .env.example .env
+notepad .env
+```
+
+**macOS/Linux:**
+
+```bash
+cp .env.example .env
+nano .env   # or any editor you prefer
+```
+
+Fill in the values so it looks like this (use your real key and account number):
+
+```ini
+OCTOPUS_API_KEY=sk_live_your_real_key_here
+OCTOPUS_ACCOUNT_NUMBER=A-12345678
+OCTOPUS_DATA_DIR=R:\OctopusData
+```
+
+| Setting | What it is | Example |
+| --- | --- | --- |
+| `OCTOPUS_API_KEY` | Your secret API key from step 4 | `sk_live_...` |
+| `OCTOPUS_ACCOUNT_NUMBER` | Your account number from step 4 | `A-12345678` |
+| `OCTOPUS_DATA_DIR` | Folder where the database and data live | `R:\OctopusData` |
+| `OCTOPUS_DB_PATH` | Optional: exact database file path. Defaults to `<data dir>\octopus.duckdb` | `R:\OctopusData\octopus.duckdb` |
+| `LOG_LEVEL` | Optional: `INFO` (default) or `DEBUG` for more detail | `INFO` |
+
+Notes:
+
+- No quotes, no spaces around the `=`.
+- The data folder is created automatically on first sync.
+- Save the file and close the editor.
+
+**Checkpoint:** run
+
+```powershell
+octopus info
+```
+
+**You should see:** your data dir and database path, `API key: set` and
+`account: A-...` (your number). The key itself is never printed. If it says
+`NOT set`, the `.env` file is not being read — check it is named exactly
+`.env` (not `.env.txt`) and sits in the project folder, then open a **new**
+terminal and try again.
+
+## Step 6 — Download your data (first sync)
+
+```powershell
+octopus sync --from 2025-01-01
+```
+
+Replace `2025-01-01` with how far back you want to go. The first run downloads
+your account details, meters, half-hourly consumption and all published tariff
+prices, so it can take a few minutes. Later runs are quick and incremental:
+
+```powershell
+octopus sync
+```
+
+**You should see:** log lines for consumption and rates, then a summary like
+`sync complete: 1 meter agreements, 17520 readings, 3102 rates`.
+
+Useful options:
+
+```powershell
+octopus sync --from 2024-01-01     # backfill further history
+octopus sync --consumption-days 30 # first-run window if you skip --from
+octopus products --search agile    # find alternative tariffs to compare
+octopus sync --extra-tariff PRODUCT_CODE:TARIFF_CODE   # track one for comparison
+```
+
+For `--extra-tariff`, get the product code from `octopus products --search`
+and the tariff code from the product's page on
+<https://developer.octopus.energy/products>. Your current tariff code (shown on
+the dashboard Overview tab) illustrates the format, including the region
+suffix — pick the alternative that matches your region.
+
+## Step 7 — Open the dashboard
+
+```powershell
+octopus report
+```
+
+**You should see:** `Starting dashboard on http://localhost:8501`, and your
+browser opens the dashboard (if not, visit <http://localhost:8501> yourself).
+Keep the terminal window open while using it; press `Ctrl+C` there to stop.
+
+What is inside:
+
+- **Overview** — your current tariff, consumption, estimated cost and average
+  price for the selected period, plus a daily usage/cost chart.
+- **Tariff comparison** — what your actual usage cost on your tariff vs every
+  tracked alternative, with savings highlighted.
+- **Solar panel sizing** — adjust system size, yield, export rate and install
+  cost; see self-consumption, export income and payback update live.
+- **Load shifting opportunities** — your usage vs prices by half-hour, spend by
+  price band, and estimated savings from shifting flexible usage.
+- **Data** — recent raw readings and the sync-run history.
+
+Use the **sidebar slider** to change the analysis window (7–365 days).
+
+## Step 8 — Optional: analyses from the command line
+
+The same analyses can run without the dashboard:
+
+```powershell
+octopus analyse --list
+octopus analyse tariff_compare
 octopus analyse solar_sizing --set system_size_kwp=6 --set install_cost_gbp=9000
 octopus analyse load_shift --days 90 --set flexible_fraction=0.3
 ```
 
-Each module returns a summary, tables (for charts) and points of interest.
-Modules register themselves in `analysis/registry.py`'s registry, so new
-analyses are additive. Current modules:
+Each prints a summary, points of interest and the underlying tables.
 
-- **tariff_compare** — costs your actual consumption under every tariff in the
-  `rates` table (unit + standing charges) and ranks them against your current
-  tariff. Track alternatives via `--extra-tariff` to compare properly.
-- **solar_sizing** — estimates generation, self-consumption, export income and
-  payback for a candidate PV system. Uses a typical UK generation profile, not
-  roof-specific modelling; treat as indicative.
-- **load_shift** — spend by price band, your most expensive half-hour slots,
-  and estimated savings from moving flexible usage to cheaper periods.
+---
 
-## Dashboard
+## Your regular routine
 
-```bash
-octopus report            # serves http://localhost:8501
-octopus report --port 8502
+Whenever you want fresh data and an updated dashboard:
+
+```powershell
+.venv\Scripts\Activate.ps1   # macOS/Linux: source .venv/bin/activate
+octopus sync
+octopus report
 ```
 
-A local Streamlit dashboard on the same analysis registry — data never leaves
-your machine:
+## Updating the software
 
-- **Overview** — current tariff, consumption, estimated cost and average price
-  KPIs, plus a daily usage/cost chart.
-- **One tab per analysis module** — summary, colour-coded points of interest,
-  interactive Plotly charts and the underlying tables. Solar system size,
-  yield, export rate, install cost and flexible-usage share are adjustable in
-  the UI; the analysis window is a sidebar slider.
-- **Data** — recent readings and sync-run history.
-
-Chart builders live in `report/charts.py` as pure DataFrame → Figure functions
-mapped by `(module, table)`, so new charts need no Streamlit changes.
-
-## Development
-
-```bash
+```powershell
+git pull
+.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-pytest
 ```
 
-CI runs the test suite on Python 3.11 and 3.12 for every PR.
+(If you installed from a ZIP, download the new ZIP and replace the folder, then
+re-run the `pip install` line.)
+
+## Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `'octopus' is not recognized` / `command not found` | The virtual environment is not active. Re-run the activate line from step 3. Fallback that always works: `py -m octopus_data.cli sync` (Windows) or `python3 -m octopus_data.cli sync` (macOS/Linux) instead of `octopus sync`. |
+| `sync failed: No Octopus API key provided` | `.env` is missing or not read. See the checkpoint at the end of step 5. |
+| `sync failed: No Octopus account number provided` | Add `OCTOPUS_ACCOUNT_NUMBER=A-...` to `.env`, or pass `--account A-...`. |
+| API error `401` | Your API key was rejected — check it was copied completely into `.env`. |
+| API error `404` on `/accounts/...` | The account number is wrong — check the `A-...` number on your bill. |
+| Dashboard says "No database found yet" | Run `octopus sync` first, and check `octopus info` points at the database you expect. |
+| Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
+| `tariff_compare` warns about incomplete rate coverage | Some tariffs have no prices for part of your history. Backfill earlier with `--from`, or ignore alternatives with the warning. |
+| DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |
+| PowerShell: "running scripts is disabled" | Use Command Prompt and `.venv\Scripts\activate.bat` instead (step 3). |
+| First sync is slow | Normal — it downloads half-hourly history. Later syncs only fetch recent data. |
+
+## Where your data lives, and privacy
+
+- The database is a single file: `OCTOPUS_DB_PATH` (default
+  `<OCTOPUS_DATA_DIR>\octopus.duckdb`).
+- `.env`, the database and all exports are **git-ignored** — they are never
+  committed to GitHub.
+- The dashboard binds to `localhost` only; nothing is exposed to the internet.
+- To delete everything, stop the dashboard and delete the data folder and the
+  project folder.
+
+## Project layout (for the curious)
+
+```
+src/octopus_data/
+├── sources/    # Octopus API client (add new data sources here)
+├── storage/    # DuckDB schema and upserts
+├── analysis/   # Independent analysis modules + registry
+├── report/     # Streamlit dashboard + Plotly chart builders
+├── sync.py     # Incremental synchronisation service
+└── cli.py      # The `octopus` command
+```
 
 ## License
 
