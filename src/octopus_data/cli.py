@@ -277,7 +277,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if a.mpan == mpan and a.serial_number == serial_number
             ]
             current = sorted(
-                {a.tariff_code for a in pair_agreements if a.valid_to is None}
+                {
+                    a.tariff_code
+                    for a in pair_agreements
+                    if a.valid_to is None or a.valid_to > now
+                }
             )
             directions = sorted({a.direction for a in pair_agreements})
             print(f"\n{mpan} / {serial_number} [{', '.join(directions)}]")
@@ -287,7 +291,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sample = list(
                     islice(
                         client.iter_consumption(
-                            account,
                             mpan,
                             serial_number,
                             period_from=now - timedelta(days=1),

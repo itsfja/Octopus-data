@@ -289,7 +289,7 @@ re-run the `pip install` line.)
 | `sync failed: No Octopus account number provided` | Add `OCTOPUS_ACCOUNT_NUMBER=A-...` to `.env`, or pass `--account A-...`. |
 | API error `401` | Your API key was rejected — check it was copied completely into `.env`. |
 | API error `404` on `/accounts/...` | The account number is wrong — check the `A-...` number on your bill. |
-| Every consumption endpoint returns `404`, but rates download fine | Run `octopus diagnose` — it lists each meter/MPAN combination and probes its consumption endpoint. Paste the output when asking for help. |
+| Every consumption endpoint returns `404`, but rates download fine | Fixed in **0.4.3** — the consumption endpoint is `/v1/electricity-meter-points/<MPAN>/meters/<serial>/consumption/` (per the [official docs](https://docs.octopus.energy/rest/guides/endpoints/)). Update: `git pull`, `pip install -e ".[dev]"`, then re-run `octopus sync`. `octopus diagnose` should now report OK for your meters. |
 | Dashboard says "No database found yet" | Run `octopus sync` first, and check `octopus info` points at the database you expect. |
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
 | `tariff_compare` warns about incomplete rate coverage | Some tariffs have no prices for part of your history. Backfill earlier with `--from`, or ignore alternatives with the warning. |

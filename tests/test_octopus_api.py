@@ -21,6 +21,7 @@ ACCOUNT_PAYLOAD = {
             "electricity_meter_points": [
                 {
                     "mpan": "1234567890123",
+                    "is_export": False,
                     "meters": [
                         {"serial_number": "21A1234567"},
                         {"serial_number": "21A7654321"},
@@ -122,13 +123,13 @@ def test_iter_consumption_passes_period_params() -> None:
 
     list(
         client.iter_consumption(
-            "A-12345678", "1234567890123", "21A1234567", period_from=start, period_to=end
+            "1234567890123", "21A1234567", period_from=start, period_to=end
         )
     )
 
     call = session.calls[0]
     assert call["url"].endswith(
-        "/accounts/A-12345678/electricity/1234567890123/21A1234567/consumption/"
+        "/electricity-meter-points/1234567890123/meters/21A1234567/consumption/"
     )
     assert call["params"]["period_from"] == start.isoformat()
     assert call["params"]["period_to"] == end.isoformat()
@@ -188,6 +189,7 @@ def test_extract_export_agreement() -> None:
                 "electricity_meter_points": [
                     {
                         "mpan": "1650000138002",
+                        "is_export": True,
                         "meters": [{"serial_number": "18P5003207"}],
                         "agreements": [
                             {
@@ -206,4 +208,57 @@ def test_extract_export_agreement() -> None:
 
     assert len(agreements) == 1
     assert agreements[0].product_code == "OUTGOING-VAR-24-10-26"
+    assert agreements[0].direction == "export"
+
+
+def test_is_export_flag_takes_precedence_over_tariff_code() -> None:
+    payload = {
+        "properties": [
+            {
+                "electricity_meter_points": [
+                    {
+                        "mpan": "1620000868768",
+                        "is_export": False,
+                        "meters": [{"serial_number": "A01M37639"}],
+                        "agreements": [
+                            {
+                                "tariff_code": "E-1R-OUTGOING-VAR-24-10-26-G",
+                                "valid_from": "2025-12-05T00:00:00Z",
+                                "valid_to": None,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+
+    agreements = extract_meter_agreements(payload)
+
+    assert agreements[0].direction == "import"
+
+
+def test_direction_falls_back_to_tariff_code_without_is_export() -> None:
+    payload = {
+        "properties": [
+            {
+                "electricity_meter_points": [
+                    {
+                        "mpan": "1650000138002",
+                        "meters": [{"serial_number": "18P5003207"}],
+                        "agreements": [
+                            {
+                                "tariff_code": "E-1R-OUTGOING-VAR-24-10-26-G",
+                                "valid_from": "2025-12-05T00:00:00Z",
+                                "valid_to": None,
+                            }
+                        ],
+                    }
+                ]
+            }
+        ]
+    }
+
+    agreements = extract_meter_agreements(payload)
+
     assert agreements[0].direction == "export"

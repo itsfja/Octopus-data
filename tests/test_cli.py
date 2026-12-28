@@ -262,7 +262,7 @@ def test_diagnose_lists_meters_and_probes_endpoints(
                                     {
                                         "tariff_code": "E-1R-AGILE-24-04-03-L",
                                         "valid_from": "2026-01-01T00:00:00Z",
-                                        "valid_to": None,
+                                        "valid_to": "2099-01-01T00:00:00Z",
                                     }
                                 ],
                             }
@@ -271,7 +271,7 @@ def test_diagnose_lists_meters_and_probes_endpoints(
                 ]
             }
 
-        def iter_consumption(self, account, mpan, serial_number, **kwargs):
+        def iter_consumption(self, mpan, serial_number, **kwargs):
             if serial_number == "BAD":
                 raise OctopusApiError("404 not found")
             return iter([{"consumption": 0.5}])
@@ -283,6 +283,7 @@ def test_diagnose_lists_meters_and_probes_endpoints(
     out = capsys.readouterr().out
     assert "meter/MPAN combinations: 2" in out
     assert "123 / GOOD" in out
+    assert "current tariffs: E-1R-AGILE-24-04-03-L" in out
     assert "consumption endpoint: OK" in out
     assert "123 / BAD" in out
     assert "consumption endpoint: FAILED" in out

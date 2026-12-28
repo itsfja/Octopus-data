@@ -104,7 +104,6 @@ def sync_all(
                 result.readings += _sync_consumption(
                     client,
                     db,
-                    account_number,
                     mpan,
                     serial_number,
                     direction,
@@ -201,7 +200,6 @@ def _period_start(
 def _sync_consumption(
     client: OctopusClient,
     db: Database,
-    account_number: str,
     mpan: str,
     serial_number: str,
     direction: str,
@@ -223,7 +221,7 @@ def _sync_consumption(
     high_water: datetime | None = None
     skipped = 0
     for item in client.iter_consumption(
-        account_number, mpan, serial_number, period_from=period_from, period_to=now
+        mpan, serial_number, period_from=period_from, period_to=now
     ):
         interval_start = parse_dt(item.get("interval_start"))
         if interval_start is None:

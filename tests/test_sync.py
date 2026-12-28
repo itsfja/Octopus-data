@@ -83,7 +83,7 @@ class StubClient:
         return ACCOUNT
 
     def iter_consumption(
-        self, account_number, mpan, serial_number, *, period_from=None, period_to=None, page_size=1500
+        self, mpan, serial_number, *, period_from=None, period_to=None, page_size=1500
     ):
         self.consumption_calls.append(
             {
@@ -116,12 +116,10 @@ class TwoMeterClient(StubClient):
         meters.append({"serial_number": "BADSERIAL"})
         return payload
 
-    def iter_consumption(self, account_number, mpan, serial_number, **kwargs):
+    def iter_consumption(self, mpan, serial_number, **kwargs):
         if serial_number == "BADSERIAL":
             raise OctopusApiError("404 not found")
-        return super().iter_consumption(
-            account_number, mpan, serial_number, **kwargs
-        )
+        return super().iter_consumption(mpan, serial_number, **kwargs)
 
 
 class FailingRatesClient(StubClient):
@@ -146,7 +144,7 @@ class NullRateClient(StubClient):
 
 
 class NullReadingClient(StubClient):
-    def iter_consumption(self, account_number, mpan, serial_number, **kwargs):
+    def iter_consumption(self, mpan, serial_number, **kwargs):
         rows = copy.deepcopy(CONSUMPTION)
         rows.append(
             {"consumption": 1.0, "interval_start": None, "interval_end": None}

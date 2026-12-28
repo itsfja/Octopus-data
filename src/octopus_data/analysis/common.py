@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
@@ -17,10 +17,11 @@ def current_agreement(db: Database, direction: str = "import") -> dict:
     """Pick the agreement to analyse.
 
     Accounts can have several meters (and separate import/export MPANs that
-    share physical meters). Prefer current agreements, then the meter with
-    the most readings, so analyses cover real data rather than an arbitrary
-    or dead meter.
+    share physical meters). Prefer current agreements (valid_to null or in
+    the future), then the meter with the most readings, so analyses cover
+    real data rather than an arbitrary or dead meter.
     """
+    now = datetime.now(timezone.utc)
     rows = db.query_df(
         """
         SELECT ma.mpan, ma.serial_number, ma.product_code, ma.tariff_code,
@@ -30,10 +31,11 @@ def current_agreement(db: Database, direction: str = "import") -> dict:
                   AND r.direction = ma.direction) AS reading_count
         FROM meter_agreements ma
         WHERE ma.direction = ?
-        ORDER BY (ma.valid_to IS NULL) DESC, reading_count DESC, ma.valid_from DESC
+        ORDER BY (ma.valid_to IS NULL OR ma.valid_to > ?) DESC,
+                 reading_count DESC, ma.valid_from DESC
         LIMIT 1
         """,
-        (direction,),
+        (direction, now),
     )
     if rows.empty:
         raise AnalysisError(
