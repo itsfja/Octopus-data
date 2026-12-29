@@ -226,6 +226,7 @@ def test_analyse_heat_pump(
     out = capsys.readouterr().out
     assert "Heat pump (myVAILLANT)" in out
     assert "Measured combined COP: 3.42" in out
+    assert "NaN" not in out
 
 
 def test_analyse_tariffs(
@@ -373,12 +374,16 @@ def test_sync_ha_success(
     monkeypatch.setattr(
         cli_module,
         "run_sync_ha",
-        lambda settings, **kwargs: SyncHAResult(states=10, entities=2),
+        lambda settings, **kwargs: SyncHAResult(
+            states=10, entities=2, statistic_rows=48, statistic_ids=6
+        ),
     )
 
     assert main(["sync-ha"]) == 0
 
-    assert "ha sync complete: 10 states across 2 entities" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "ha sync complete: 10 states across 2 entities" in out
+    assert "48 hourly rows across 6 Vaillant statistics" in out
 
 
 def test_sync_ha_passes_arguments(clean_env: None, monkeypatch) -> None:

@@ -21,6 +21,7 @@ TIMESTAMP_COLUMNS = {
     "ts",
     "start_ts",
     "end_ts",
+    "last_reset",
     "available_from",
     "available_to",
     "refreshed_at",
@@ -89,6 +90,19 @@ SCHEMA_STATEMENTS = [
         numeric_state DOUBLE,
         unit VARCHAR,
         PRIMARY KEY (entity_id, last_updated)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS vaillant_statistics (
+        statistic_id VARCHAR NOT NULL,
+        role VARCHAR NOT NULL,
+        entity_id VARCHAR,
+        ts TIMESTAMPTZ NOT NULL,
+        end_ts TIMESTAMPTZ,
+        sum_kwh DOUBLE,
+        state_kwh DOUBLE,
+        last_reset TIMESTAMPTZ,
+        PRIMARY KEY (statistic_id, ts)
     )
     """,
     """
@@ -207,6 +221,16 @@ HA_STATE_COLUMNS = (
     "state",
     "numeric_state",
     "unit",
+)
+VAILLANT_STATISTIC_COLUMNS = (
+    "statistic_id",
+    "role",
+    "entity_id",
+    "ts",
+    "end_ts",
+    "sum_kwh",
+    "state_kwh",
+    "last_reset",
 )
 TESLA_BATTERY_LEVEL_COLUMNS = ("ts", "soe")
 TESLA_POWER_COLUMNS = (
@@ -328,6 +352,11 @@ class Database:
 
     def upsert_ha_states(self, rows: Iterable[dict]) -> int:
         return self._upsert("ha_states", HA_STATE_COLUMNS, rows)
+
+    def upsert_vaillant_statistics(self, rows: Iterable[dict]) -> int:
+        return self._upsert(
+            "vaillant_statistics", VAILLANT_STATISTIC_COLUMNS, rows
+        )
 
     def upsert_tesla_battery_level(self, rows) -> int:
         return self._upsert("tesla_battery_level", TESLA_BATTERY_LEVEL_COLUMNS, rows)

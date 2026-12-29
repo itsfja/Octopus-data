@@ -2,9 +2,9 @@
 
 Pulls history for configured entities (Powerwall sensors by default, or named
 Powerwall/myVAILLANT groups) in one-day chunks, storing the long-format
-``ha_states`` table. Incremental runs
-use a per-entity high-water mark with an overlap window; history deeper than
-HA's recorder retention is simply unavailable.
+``ha_states`` table. Vaillant groups also import myPyllant hourly external
+statistics. Incremental runs use per-entity high-water marks with overlap
+windows; ordinary history deeper than HA's recorder retention is unavailable.
 """
 
 from __future__ import annotations
@@ -18,11 +18,13 @@ from octopus_data.sources.home_assistant import (
     DEFAULT_HA_ENTITIES,
     HAApiError,
     HomeAssistantClient,
+    HomeAssistantWebSocketClient,
 )
 from octopus_data.sources.octopus_api import parse_dt
 from octopus_data.sources.vaillant import VaillantEntityError, resolve_entity_groups
 from octopus_data.storage.database import Database
 from octopus_data.sync import SyncError, period_start
+from octopus_data.sync_vaillant import sync_vaillant_statistics
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,8 @@ class SyncHAResult:
     states: int = 0
     entities: int = 0
     errors: int = 0
+    statistic_rows: int = 0
+    statistic_ids: int = 0
 
 
 def _utcnow() -> datetime:
@@ -47,6 +51,20 @@ def _to_float(value: object) -> float | None:
         return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+
+
+def _vaillant_selection(requested: list[str]) -> tuple[bool, str | None]:
+    selected = False
+    prefixes = []
+    for item in requested:
+        if item in ("vaillant", "all"):
+            selected = True
+        elif item.startswith(("vaillant:", "all:")):
+            selected = True
+            prefixes.append(item.split(":", 1)[1] or None)
+    if len(set(prefixes)) > 1:
+        raise SyncError("Use only one myVAILLANT prefix per sync-ha run.")
+    return selected, prefixes[0] if prefixes else None
 
 
 def run_sync_ha(
@@ -62,14 +80,16 @@ def run_sync_ha(
             "Home Assistant not configured. Set HA_URL and HA_TOKEN in .env "
             "(token: HA profile → Security → Long-lived access tokens)."
         )
-    entity_list = list(entities or settings.ha_entities or DEFAULT_HA_ENTITIES)
+    requested = list(entities or settings.ha_entities or DEFAULT_HA_ENTITIES)
+    entity_list = requested
     client = HomeAssistantClient(settings.ha_url, settings.ha_token)
     try:
         entity_list = resolve_entity_groups(client, entity_list)
     except (VaillantEntityError, HAApiError) as exc:
         raise SyncError(str(exc)) from exc
+    vaillant_selected, prefix = _vaillant_selection(requested)
     with Database(settings.db_path) as db:
-        return sync_ha(
+        result = sync_ha(
             client,
             db,
             entity_list,
@@ -77,6 +97,30 @@ def run_sync_ha(
             days=days,
             overlap_minutes=overlap_minutes,
         )
+        if vaillant_selected:
+            try:
+                with HomeAssistantWebSocketClient(
+                    settings.ha_url, settings.ha_token
+                ) as websocket_client:
+                    statistics = sync_vaillant_statistics(
+                        websocket_client,
+                        db,
+                        client.get_states(),
+                        prefix=prefix,
+                        backfill_from=backfill_from,
+                        days=days,
+                    )
+                result.statistic_rows += statistics.rows
+                result.statistic_ids += statistics.statistic_ids
+                result.errors += statistics.errors
+            except Exception as exc:
+                result.errors += 1
+                logger.warning(
+                    "Vaillant hourly statistics sync failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+        return result
 
 
 def sync_ha(

@@ -8,10 +8,12 @@ Profile → Security → Long-lived access tokens.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Any
 
 import requests
+from websockets.sync.client import connect
 
 DEFAULT_BASE_URL = "http://homeassistant.local:8123"
 DEFAULT_TIMEOUT = 60
@@ -85,3 +87,95 @@ class HomeAssistantClient:
         for group in payload:
             entries.extend(group)
         return entries
+
+
+class HomeAssistantWebSocketClient:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        *,
+        timeout: int = DEFAULT_TIMEOUT,
+        connector: Any | None = None,
+    ) -> None:
+        if not base_url:
+            raise ValueError("A Home Assistant URL is required")
+        if not token:
+            raise ValueError("A Home Assistant access token is required")
+        self._url = _websocket_url(base_url)
+        self._token = token
+        self._timeout = timeout
+        self._connector = connector or connect
+        self._connection: Any | None = None
+        self._next_id = 1
+
+    def __enter__(self) -> "HomeAssistantWebSocketClient":
+        self._connection = self._connector(
+            self._url,
+            open_timeout=self._timeout,
+            close_timeout=self._timeout,
+            max_size=64 * 1024 * 1024,
+            proxy=None,
+        )
+        try:
+            greeting = self._receive()
+            if greeting.get("type") == "auth_required":
+                self._send({"type": "auth", "access_token": self._token})
+                greeting = self._receive()
+            if greeting.get("type") != "auth_ok":
+                raise HAApiError(
+                    f"Home Assistant WebSocket authentication failed: {greeting}"
+                )
+            return self
+        except Exception:
+            self._connection.close()
+            self._connection = None
+            raise
+
+    def __exit__(self, *exc_info: object) -> None:
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def command(self, command_type: str, **params: Any) -> Any:
+        if self._connection is None:
+            raise HAApiError("Home Assistant WebSocket is not connected")
+        message_id = self._next_id
+        self._next_id += 1
+        self._send(
+            {"id": message_id, "type": command_type, **params}
+        )
+        while True:
+            message = self._receive()
+            if message.get("id") != message_id:
+                continue
+            if message.get("type") != "result":
+                continue
+            if not message.get("success", False):
+                error = message.get("error") or {}
+                raise HAApiError(
+                    f"{command_type} failed: {error.get('code', 'unknown')}: "
+                    f"{error.get('message', 'unknown error')}"
+                )
+            return message.get("result")
+
+    def _send(self, message: dict[str, Any]) -> None:
+        if self._connection is None:
+            raise HAApiError("Home Assistant WebSocket is not connected")
+        self._connection.send(json.dumps(message))
+
+    def _receive(self) -> dict[str, Any]:
+        if self._connection is None:
+            raise HAApiError("Home Assistant WebSocket is not connected")
+        return json.loads(self._connection.recv())
+
+
+def _websocket_url(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    if base.startswith("https://"):
+        base = "wss://" + base.removeprefix("https://")
+    elif base.startswith("http://"):
+        base = "ws://" + base.removeprefix("http://")
+    elif not base.startswith(("ws://", "wss://")):
+        raise ValueError("HA_URL must use http://, https://, ws:// or wss://")
+    return f"{base}/api/websocket"

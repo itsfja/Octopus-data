@@ -38,7 +38,7 @@ COLUMN_NAMES = {
     "heating_environment": "heating_environment_kwh",
     "dhw_environment": "dhw_environment_kwh",
 }
-DELTA_COLUMNS = ["ts", "role", "kwh", "gap_minutes", "is_reset"]
+DELTA_COLUMNS = ["ts", "price_ts", "role", "kwh", "gap_minutes", "is_reset"]
 
 
 class HeatPump(AnalysisModule):
@@ -46,7 +46,7 @@ class HeatPump(AnalysisModule):
     title = "Heat pump (myVAILLANT)"
     description = (
         "Measured aroTHERM electricity, heat output, COP and tariff-band costs "
-        "from myVAILLANT Home Assistant history."
+        "from myPyllant hourly statistics, with daily-state fallback."
     )
 
     def run(self, db: Database, params: dict[str, Any]) -> AnalysisResult:
@@ -59,26 +59,36 @@ class HeatPump(AnalysisModule):
         if max_gap <= 0:
             raise AnalysisError("max_pricing_gap_minutes must be greater than zero.")
         prefix = str(params.get("prefix") or "") or None
+        source = str(params.get("source", "auto")).lower()
+        if source not in ("auto", "statistics", "states"):
+            raise AnalysisError("source must be auto, statistics or states.")
         entities = self._entities(db, prefix)
-        start, end = self._bounds(db, entities, days)
+        use_statistics = self._use_statistics(db, source)
+        start, end = self._bounds(db, entities, days, use_statistics)
 
         frames = []
         coverage = []
         for role in VAILLANT_ENERGY_ROLES:
-            if role not in entities:
+            if use_statistics:
+                frame, info = self._role_statistic_deltas(
+                    db, role, start, end, max_gap
+                )
+            else:
+                if role not in entities:
+                    continue
+                frame, info = self._role_deltas(
+                    db, role, entities[role], start, end, max_gap
+                )
+            if use_statistics and not info["statistic_id"]:
                 continue
-            frame, info = self._role_deltas(
-                db, role, entities[role], start, end, max_gap
-            )
             if not frame.empty:
                 frames.append(frame)
             coverage.append(info)
-        self._validate_coverage(coverage, start, days)
+        self._validate_coverage(coverage, start, days, use_statistics)
         if not frames:
             raise AnalysisError(
-                "No myVAILLANT counter intervals could be calculated. Check "
-                "that the energy sensors have at least two valid, non-negative "
-                "readings with recognised units."
+                "No myVAILLANT energy intervals could be calculated from "
+                + ("hourly statistics." if use_statistics else "counter history.")
             )
         energy = pd.concat(frames, ignore_index=True)
         energy, rate_error = self._attach_prices(db, energy, start, end, max_gap)
@@ -98,7 +108,7 @@ class HeatPump(AnalysisModule):
             info["price_coverage_pct"] = (
                 priced / total * 100
                 if total and info["role"] in ELECTRICITY_ROLES
-                else ""
+                else None
             )
 
         totals = {
@@ -171,26 +181,54 @@ class HeatPump(AnalysisModule):
                 "electricity price-matched)."
             )
 
-        points = [
-            PointOfInterest(
-                title="COP calculated from measured energy counters",
-                detail=(
-                    "Heat output divided by electricity input over the same "
-                    "period; this is not the nameplate COP or an average of "
-                    "the reported efficiency sensor."
+        if use_statistics:
+            points = [
+                PointOfInterest(
+                    title="COP calculated from hourly energy statistics",
+                    detail=(
+                        "Heat output divided by electricity input over the same "
+                        "period; this is not the nameplate COP or an average of "
+                        "the reported efficiency sensor."
+                    ),
                 ),
-            ),
-            PointOfInterest(
-                title="Cloud history and price-allocation limits",
-                detail=(
-                    "myVAILLANT energy sensors update hourly and HA Recorder "
-                    "retention limits backfill. Costs use interval-ending "
-                    f"timestamps; gaps over {max_gap:.0f} minutes are excluded "
-                    "from price matching, not from energy totals."
+                PointOfInterest(
+                    title="Hourly statistics and price-allocation limits",
+                    detail=(
+                        "Costs use myPyllant external hourly statistics at "
+                        f"hour-ending timestamps; this is approximate when rates "
+                        f"change within an hour. Gaps over {max_gap:.0f} minutes "
+                        "are excluded from price matching, not from energy totals."
+                    ),
+                    severity="warning",
                 ),
-                severity="warning",
-            ),
-        ]
+            ]
+        else:
+            fallback_reason = (
+                "Manual state source selected."
+                if source == "states"
+                else "No complete myPyllant hourly statistics were found."
+            )
+            points = [
+                PointOfInterest(
+                    title="COP calculated from measured energy counters",
+                    detail=(
+                        "Heat output divided by electricity input over the same "
+                        "period; this is not the nameplate COP or an average of "
+                        "the reported efficiency sensor."
+                    ),
+                ),
+                PointOfInterest(
+                    title="Using sparse daily counter history",
+                    detail=(
+                        fallback_reason
+                        + " These entity states are daily totals that reset at "
+                        "midnight, so daily and tariff-band allocation can be "
+                        "misleading. Run sync-ha with the vaillant group to "
+                        "import the separate '(hourly)' statistics."
+                    ),
+                    severity="warning",
+                ),
+            ]
         if no_movement:
             points.append(
                 PointOfInterest(
@@ -254,13 +292,32 @@ class HeatPump(AnalysisModule):
             )
         resets = int(sum(info["resets"] for info in coverage))
         long_gaps = int(sum(info["long_gaps"] for info in coverage))
-        if resets or long_gaps:
+        if use_statistics:
+            negative = int(sum(info["negative_deltas"] for info in coverage))
+            missing = int(sum(info["missing_baselines"] for info in coverage))
+            if negative or missing or long_gaps:
+                points.append(
+                    PointOfInterest(
+                        title=(
+                            f"Statistics audit: {negative} negative deltas, "
+                            f"{missing} missing baselines, {long_gaps} long gaps"
+                        ),
+                        detail=(
+                            "Negative cumulative-sum movements and rows without "
+                            "a baseline are excluded rather than counted as "
+                            "energy. Long gaps remain in energy totals but are "
+                            "excluded from price matching."
+                        ),
+                        severity="warning",
+                    )
+                )
+        elif resets or long_gaps:
             points.append(
                 PointOfInterest(
                     title=(
-                    f"Counter audit: {resets} reset{'s' if resets != 1 else ''}, "
-                    f"{long_gaps} long gap{'s' if long_gaps != 1 else ''}"
-                ),
+                        f"Counter audit: {resets} reset{'s' if resets != 1 else ''}, "
+                        f"{long_gaps} long gap{'s' if long_gaps != 1 else ''}"
+                    ),
                     detail=(
                         "Negative counter movements are treated as resets and "
                         "the new counter value is counted. Long gaps remain in "
@@ -279,7 +336,11 @@ class HeatPump(AnalysisModule):
         )
 
     def _entities(self, db: Database, prefix: str | None) -> dict[str, str]:
-        rows = db.query("SELECT DISTINCT entity_id FROM ha_states")
+        rows = db.query(
+            "SELECT entity_id FROM ha_states "
+            "UNION SELECT entity_id FROM vaillant_statistics "
+            "WHERE entity_id IS NOT NULL"
+        )
         try:
             entities = match_vaillant_entities(
                 [row[0] for row in rows], prefix
@@ -301,31 +362,78 @@ class HeatPump(AnalysisModule):
         coverage: list[dict[str, Any]],
         start: datetime,
         days: int,
+        use_statistics: bool,
     ) -> None:
         problems = []
         for info in coverage:
-            if (
-                info["role"] in VAILLANT_CORE_ROLES
-                and info["usable_samples"] < 2
+            if info["role"] in VAILLANT_CORE_ROLES and (
+                info["usable_samples"] < 2
+                or (use_statistics and info["intervals"] < 1)
             ):
                 problems.append(
                     f"{info['role']}: {info['usable_samples']} of "
-                    f"{info['samples']} numeric readings are usable; "
+                    f"{info['samples']} readings are usable across "
+                    f"{info['intervals']} intervals; "
                     f"{info['unknown_units']} have no recognised unit"
                 )
-        if problems:
+        if not problems:
+            return
+        details = "; ".join(problems)
+        if use_statistics:
             raise AnalysisError(
-                "Not enough usable myVAILLANT counter history ("
-                + "; ".join(problems)
-                + "). Re-run 'octopus sync-ha --entities vaillant --from "
-                f"{start.date()} --days {days}' to refresh reduced history "
-                "rows, and check that the myPyllant energy sensors are "
-                "updating in Home Assistant."
+                f"Not enough usable myPyllant hourly statistics ({details}). "
+                "Run 'octopus sync-ha --entities vaillant --from "
+                f"{start.date()} --days {days}' and check Developer Tools → "
+                "Statistics for matching '(hourly)' entries."
             )
+        raise AnalysisError(
+            f"Not enough usable myVAILLANT counter history ({details}). "
+            "Re-run 'octopus sync-ha --entities vaillant --from "
+            f"{start.date()} --days {days}' to refresh reduced history "
+            "rows, and check that the myPyllant energy sensors are "
+            "updating in Home Assistant."
+        )
+
+    def _use_statistics(self, db: Database, source: str) -> bool:
+        placeholders = ",".join("?" for _ in VAILLANT_CORE_ROLES)
+        rows = db.query(
+            f"SELECT DISTINCT role FROM vaillant_statistics "
+            f"WHERE role IN ({placeholders})",
+            VAILLANT_CORE_ROLES,
+        )
+        available = {row[0] for row in rows} == set(VAILLANT_CORE_ROLES)
+        if source == "statistics" and not available:
+            raise AnalysisError(
+                "No complete myPyllant hourly statistics found. Run "
+                "'octopus sync-ha --entities vaillant --days 30' first."
+            )
+        return source == "statistics" or (source == "auto" and available)
 
     def _bounds(
-        self, db: Database, entities: dict[str, str], days: int
+        self,
+        db: Database,
+        entities: dict[str, str],
+        days: int,
+        use_statistics: bool,
     ) -> tuple[datetime, datetime]:
+        if use_statistics:
+            placeholders = ",".join("?" for _ in VAILLANT_CORE_ROLES)
+            rows = db.query(
+                f"SELECT MIN(ts), MAX(ts) FROM vaillant_statistics "
+                f"WHERE role IN ({placeholders})",
+                VAILLANT_CORE_ROLES,
+            )
+            if rows and rows[0][0] is not None and rows[0][1] is not None:
+                first, last = rows[0]
+                end = last + timedelta(hours=1)
+                earliest = first + timedelta(hours=1)
+                if earliest >= end:
+                    raise AnalysisError(
+                        "At least two myPyllant hourly rows are required."
+                    )
+                return max(earliest, end - timedelta(days=days)), end
+            raise AnalysisError("No myPyllant hourly statistics found.")
+
         ids = [entities[role] for role in VAILLANT_CORE_ROLES]
         placeholders = ",".join("?" for _ in ids)
         rows = db.query(
@@ -405,6 +513,7 @@ class HeatPump(AnalysisModule):
                     rows.append(
                         {
                             "ts": timestamp,
+                            "price_ts": timestamp,
                             "role": role,
                             "kwh": kwh,
                             "gap_minutes": gap,
@@ -428,6 +537,129 @@ class HeatPump(AnalysisModule):
             else 0,
             "inferred_units": inferred_units,
             "unknown_units": unknown_units,
+            "negative_deltas": 0,
+            "missing_baselines": 0,
+            "statistic_id": "",
+            "source": "states",
+        }
+        return result, info
+
+    def _role_statistic_deltas(
+        self,
+        db: Database,
+        role: str,
+        start: datetime,
+        end: datetime,
+        max_gap: float,
+    ) -> tuple[pd.DataFrame, dict[str, Any]]:
+        metadata = db.query(
+            "SELECT DISTINCT statistic_id FROM vaillant_statistics WHERE role = ?",
+            (role,),
+        )
+        if len(metadata) > 1:
+            ids = ", ".join(row[0] for row in metadata)
+            raise AnalysisError(
+                f"Multiple hourly statistics are stored for {role}: {ids}. "
+                "Remove the stale statistic and sync again."
+            )
+        statistic_id = metadata[0][0] if metadata else ""
+        entity_rows = db.query(
+            "SELECT entity_id FROM vaillant_statistics "
+            "WHERE role = ? AND entity_id IS NOT NULL "
+            "ORDER BY ts DESC LIMIT 1",
+            (role,),
+        )
+        entity_id = entity_rows[0][0] if entity_rows else ""
+        frame = db.query_df(
+            """
+            SELECT ts, sum_kwh, state_kwh, last_reset
+            FROM vaillant_statistics
+            WHERE role = ? AND ts >= ? AND ts < ?
+            ORDER BY ts
+            """,
+            (role, start - timedelta(days=7), end),
+        )
+        emitted = frame[frame["ts"] >= start] if not frame.empty else frame
+        rows = []
+        previous: tuple[datetime, float] | None = None
+        negative_deltas = 0
+        missing_baselines = 0
+        usable_samples = 0
+        for row in frame.itertuples(index=False):
+            timestamp = row.ts.to_pydatetime()
+            if pd.isna(row.sum_kwh):
+                previous = None
+                continue
+            sum_kwh = float(row.sum_kwh)
+            state_kwh = (
+                None if pd.isna(row.state_kwh) else float(row.state_kwh)
+            )
+            last_reset = (
+                None
+                if pd.isna(row.last_reset)
+                else row.last_reset.to_pydatetime()
+            )
+            in_window = timestamp >= start
+            if in_window:
+                usable_samples += 1
+            if previous is None:
+                if in_window:
+                    if (
+                        last_reset == timestamp
+                        and state_kwh is not None
+                        and state_kwh >= 0
+                    ):
+                        rows.append(
+                            {
+                                "ts": timestamp,
+                                "price_ts": timestamp + timedelta(hours=1),
+                                "role": role,
+                                "kwh": state_kwh,
+                                "gap_minutes": 60.0,
+                                "is_reset": False,
+                            }
+                        )
+                    else:
+                        missing_baselines += 1
+            elif in_window:
+                previous_ts, previous_sum = previous
+                gap = (timestamp - previous_ts).total_seconds() / 60
+                delta = sum_kwh - previous_sum
+                if gap > 0 and delta >= 0:
+                    rows.append(
+                        {
+                            "ts": timestamp,
+                            "price_ts": timestamp + timedelta(hours=1),
+                            "role": role,
+                            "kwh": delta,
+                            "gap_minutes": gap,
+                            "is_reset": False,
+                        }
+                    )
+                elif delta < 0:
+                    negative_deltas += 1
+            previous = (timestamp, sum_kwh)
+
+        result = pd.DataFrame(rows, columns=DELTA_COLUMNS)
+        info = {
+            "role": role,
+            "entity_id": entity_id,
+            "first_reading": emitted["ts"].min() if not emitted.empty else None,
+            "last_reading": emitted["ts"].max() if not emitted.empty else None,
+            "samples": len(emitted),
+            "usable_samples": usable_samples,
+            "intervals": len(result),
+            "energy_kwh": float(result["kwh"].sum()) if not result.empty else 0.0,
+            "resets": 0,
+            "long_gaps": int((result["gap_minutes"] > max_gap).sum())
+            if not result.empty
+            else 0,
+            "inferred_units": 0,
+            "unknown_units": 0,
+            "negative_deltas": negative_deltas,
+            "missing_baselines": missing_baselines,
+            "statistic_id": statistic_id,
+            "source": "statistics",
         }
         return result, info
 
@@ -467,7 +699,7 @@ class HeatPump(AnalysisModule):
         for index, row in energy.iterrows():
             if row["role"] not in ELECTRICITY_ROLES or row["gap_minutes"] > max_gap:
                 continue
-            timestamp = row["ts"].to_pydatetime()
+            timestamp = row["price_ts"].to_pydatetime()
             rate_index = bisect_right(starts, timestamp) - 1
             if rate_index < 0:
                 continue

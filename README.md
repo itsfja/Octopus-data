@@ -257,8 +257,8 @@ What is inside:
   daily energy totals, round-trip efficiency and outages when Tesla energy
   data is imported. Set your backup reserve to see time spent below it.
 - **Heat pump (myVAILLANT)** — measured heating/hot-water electricity, heat
-  output, COP, daily costs and tariff-band alignment from your existing
-  myVAILLANT Home Assistant sensors. No eBUS adapter is required.
+  output, COP, daily costs and tariff-band alignment from myPyllant's hourly
+  Home Assistant statistics. No eBUS adapter is required.
 - **Data** — recent raw readings and the sync-run history.
 
 Use the **sidebar slider** to change the analysis window (7–365 days).
@@ -396,8 +396,10 @@ octopus analyse battery --set reserve_percent=15
 
 If you already use the **myPyllant** Home Assistant integration, no additional
 Vaillant account, API key or eBUS adapter is needed. The `vaillant` group finds
-the aroTHERM energy counters, temperatures and operating-state sensors by their
-entity-name suffixes.
+the aroTHERM energy entities, temperatures and operating-state sensors by their
+entity-name suffixes, then imports myPyllant's separate **(hourly)** external
+statistics through Home Assistant's authenticated WebSocket API. The same HA
+token is used; no token is printed or stored in the repository.
 
 **Sync Powerwall and heat-pump history together:**
 
@@ -424,39 +426,53 @@ octopus analyse heat_pump --days 30 --set prefix=number38
   myVAILLANT entities, and `all` selects both. Explicit entity IDs still work.
   The default remains Powerwall-only, so existing setups are unchanged.
 - For regular collection, set `HA_ENTITIES=powerwall,vaillant` in `.env`, or keep
-  passing `--entities` to `sync-ha`. History deeper than HA Recorder retention
-  is unavailable; regular incremental syncs build the local history over time.
-- The analysis converts cumulative Wh/kWh counters into interval energy and
-  audits counter resets. **Measured COP is heat output divided by electricity
-  input**, not an average of the reported efficiency sensor.
+  passing `--entities` to `sync-ha`. Ordinary state history is limited by HA
+  Recorder retention. Long-term hourly statistics are retained longer, but only
+  for periods myPyllant has actually fetched; regular syncs build the local copy.
+- The analysis prefers myPyllant's external **(hourly)** statistics and calculates
+  each hour from the change in cumulative `sum`. It does not treat the visible
+  entity states as lifetime counters: those states are daily totals that reset
+  at midnight. If hourly statistics are unavailable, the old state method is
+  only a labelled fallback and may have misleading daily/tariff allocation.
+- **Measured COP is heat output divided by electricity input**, not an average
+  of the reported efficiency sensor. Negative cumulative-sum jumps and rows
+  without a baseline are excluded and audited rather than counted as energy.
 - Daily tables separate heating and hot water. Optional outdoor/flow temperature
   tables show COP by temperature band, and the profile table shows observed
-  half-hour slots without inventing readings for gaps.
+  hourly slots without inventing readings for gaps.
 - Cost estimates use your current tariff's historical unit rates. **Standing
-  charges are excluded.** Prices are assigned at interval-ending timestamps;
-  gaps over 90 minutes are excluded from price matching but remain in energy
+  charges are excluded.** Hourly buckets are priced at their ending timestamps,
+  which is approximate when the two half-hours have different rates; gaps over
+  90 minutes are excluded from price matching but remain in energy
   totals. Check the `coverage` table before drawing conclusions. Adjust the gap
   with `--set max_pricing_gap_minutes=120` if appropriate.
-- myVAILLANT energy/efficiency sensors update **hourly**, so this does not
-  provide exact half-hourly heat-pump measurements. The dashboard gains a
-  **Heat pump (myVAILLANT)** tab with daily, price-band and coverage tables.
+- Override the source explicitly when needed:
+  ```powershell
+  octopus analyse heat_pump --days 30 --set source=statistics
+  octopus analyse heat_pump --days 30 --set source=states
+  ```
+  The dashboard gains a **Heat pump (myVAILLANT)** tab with daily, price-band
+  and coverage tables.
 
-**If you see `unknown_units`, `NaN`, or a flat zero report:** versions before
-0.8.1 could import reduced Home Assistant history with missing units and
-synthetic readings at daily chunk boundaries. After upgrading, refresh it with
-one explicit backfill (choose a start date within HA Recorder's retention):
+**If hourly statistics are missing or the report says it is using daily counter
+history:** open Home Assistant → **Developer Tools → Statistics** and look for
+the energy entities' names ending in **(hourly)**. Update myPyllant, refresh its
+energy data, check for Vaillant API quota/service warnings, then run:
 
 ```powershell
 octopus sync-ha --entities vaillant --from 2026-11-29 --days 30
-octopus analyse heat_pump --days 30
+octopus analyse heat_pump --days 30 --set source=statistics
 ```
 
 An explicit `--from` backfill merges freshly downloaded rows without deleting
-existing local history. The analysis can recover missing units from other
-readings, but a backfill is still recommended to add full-metadata rows. If the
-counters remain flat or sparse, check their **last updated** times in Home
-Assistant, update myPyllant, and check for Vaillant API quota or service
-warnings; flat counters are not reported as proof of zero consumption.
+existing local history. Hourly syncs use a seven-day baseline lookback and a
+26-hour incremental overlap for late corrections. Multiple statistics matching
+the same role are rejected rather than double-counted.
+
+Versions before 0.8.1 could also import reduced ordinary state history with
+missing units and synthetic readings at daily chunk boundaries. The fallback
+state analysis can recover missing units, but the hourly statistics above are
+the preferred source.
 
 ## Optional: Tesla history CSV import (backfill)
 
@@ -525,7 +541,7 @@ re-run the `pip install` line.)
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
 | `tariff_compare` says tariffs were excluded from ranking | They have incomplete price data, so their apparent costs would be misleading — this is expected for old tariffs. Backfill earlier with `--from` if you want them included, or track current alternatives with `--extra-tariff`. |
 | `analyse tariffs` says no refreshed catalogue or current rates are incomplete | Run `octopus sync` and then `octopus refresh-tariffs`. Check `data\logs\tariff-refresh.log` for individual product errors; incomplete products are excluded rather than ranked with misleading costs. |
-| `heat_pump` says core myVAILLANT history is missing or entities are ambiguous | Check the myPyllant integration, then run `octopus sync-ha --entities vaillant --days 30`. For multiple systems, use a prefix such as `--entities vaillant:number38` and `--set prefix=number38`. At least two readings are needed for the heating electricity and heat-output counters. |
+| `heat_pump` says core myVAILLANT history or hourly statistics are missing | Check the myPyllant integration and Developer Tools → Statistics for names ending in `(hourly)`, then run `octopus sync-ha --entities vaillant --days 30`. For multiple systems, use a prefix such as `--entities vaillant:number38` and `--set prefix=number38`. Duplicate statistics matching one role are rejected to prevent double-counting. |
 | The quarterly task did not run | Open Task Scheduler and check the task history. The task runs only when your Windows user is logged in; check the PC was on and see `data\logs\tariff-refresh.log`. Re-run the installer to recreate it. |
 | Tariff comparison recommends an old tariff that looks suspiciously cheap | Fixed in **0.4.4**: only switchable alternatives with complete rate data are ranked; historical and partial-data tariffs are excluded. Update: `git pull`, `pip install -e ".[dev]"`, then re-run the analysis. |
 | DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |

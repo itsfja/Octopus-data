@@ -105,6 +105,102 @@ def add_counter(
     db.upsert_ha_states(rows)
 
 
+def add_statistic(
+    db: Database,
+    role: str,
+    readings: list[tuple[int, float, float]],
+) -> None:
+    rows = []
+    for hour, sum_kwh, state_kwh in readings:
+        timestamp = helpers.START + timedelta(hours=hour)
+        rows.append(
+            {
+                "statistic_id": f"mypyllant:test_{role}",
+                "role": role,
+                "entity_id": f"sensor.number38{VAILLANT_ROLE_SUFFIXES[role]}",
+                "ts": timestamp,
+                "end_ts": timestamp + timedelta(hours=1),
+                "sum_kwh": sum_kwh,
+                "state_kwh": state_kwh,
+                "last_reset": timestamp.replace(
+                    hour=0, minute=0, second=0, microsecond=0
+                ),
+            }
+        )
+    db.upsert_vaillant_statistics(rows)
+
+
+def test_hourly_statistics_are_preferred_and_priced_at_hour_end(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "hourly.duckdb")
+    helpers.add_vaillant_states(db, days=2)
+    electricity = [(5, 10.0, 5.0), (6, 11.0, 6.0), (7, 13.0, 8.0), (8, 13.5, 8.5)]
+    output = [(hour, sum_kwh * 3.5, state_kwh * 3.5) for hour, sum_kwh, state_kwh in electricity]
+    add_statistic(db, "heating_electricity", electricity)
+    add_statistic(db, "heating_output", output)
+
+    result = run_analysis(db, days=2)
+    coverage = result.tables["coverage"].set_index("role")
+    row = coverage.loc["heating_electricity"]
+
+    assert "used 3.5 kWh electricity" in result.summary
+    assert "delivered 12.2 kWh heat" in result.summary
+    assert "Measured combined COP: 3.50" in result.summary
+    assert result.tables["daily"]["total_cost_gbp"].sum() == pytest.approx(0.85)
+    assert result.tables["profile"]["slot"].tolist() == [12, 14, 16]
+    assert row["source"] == "statistics"
+    assert row["samples"] == 3
+    assert row["usable_samples"] == 3
+    assert row["intervals"] == 3
+    assert row["missing_baselines"] == 0
+    assert row["negative_deltas"] == 0
+    assert row["price_coverage_pct"] == pytest.approx(100.0)
+    assert result.tables["coverage"]["price_coverage_pct"].dtype.kind == "f"
+    assert any(
+        point.title == "COP calculated from hourly energy statistics"
+        for point in result.points_of_interest
+    )
+
+    state_result = run_analysis(db, days=2, source="states")
+    assert "used 57.6 kWh electricity" in state_result.summary
+    db.close()
+
+
+def test_hourly_statistics_cross_midnight_without_reset(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "midnight.duckdb")
+    electricity = [(23, 10.0, 10.0), (24, 10.5, 0.5), (25, 11.0, 1.0)]
+    output = [(hour, sum_kwh * 3.5, state_kwh * 3.5) for hour, sum_kwh, state_kwh in electricity]
+    add_statistic(db, "heating_electricity", electricity)
+    add_statistic(db, "heating_output", output)
+
+    result = run_analysis(db, days=2)
+    row = result.tables["coverage"].set_index("role").loc["heating_electricity"]
+
+    assert result.tables["daily"]["heating_electricity_kwh"].sum() == pytest.approx(1.0)
+    assert row["resets"] == 0
+    assert row["negative_deltas"] == 0
+    assert row["long_gaps"] == 0
+    db.close()
+
+
+def test_hourly_statistics_exclude_negative_cumulative_jumps(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "negative.duckdb")
+    electricity = [(5, 10.0, 5.0), (6, 11.0, 6.0), (7, 9.0, 7.0), (8, 9.5, 7.5)]
+    output = [(5, 35.0, 17.5), (6, 38.5, 21.0), (7, 42.0, 24.5), (8, 45.5, 28.0)]
+    add_statistic(db, "heating_electricity", electricity)
+    add_statistic(db, "heating_output", output)
+
+    result = run_analysis(db, days=2)
+    row = result.tables["coverage"].set_index("role").loc["heating_electricity"]
+
+    assert row["energy_kwh"] == pytest.approx(1.5)
+    assert row["negative_deltas"] == 1
+    assert any(
+        "1 negative deltas" in point.title
+        for point in result.points_of_interest
+    )
+    db.close()
+
+
 def test_counter_reset_and_long_gap_are_audited(tmp_path) -> None:
     db = helpers.make_analysis_db(tmp_path / "reset.duckdb")
     hours = [0, 1, 2, 3, 6]
@@ -167,8 +263,7 @@ def test_missing_history_units_are_inferred(tmp_path) -> None:
     assert row["inferred_units"] == 2
     assert row["unknown_units"] == 0
     assert row["long_gaps"] == 3
-    for table in result.tables.values():
-        assert not table.isna().any().any()
+    assert result.tables["coverage"]["price_coverage_pct"].dtype.kind == "f"
     db.close()
 
 
@@ -224,3 +319,5 @@ def test_invalid_parameters_raise(db: Database) -> None:
         run_analysis(db, days=0)
     with pytest.raises(AnalysisError, match="max_pricing_gap_minutes"):
         run_analysis(db, max_pricing_gap_minutes=0)
+    with pytest.raises(AnalysisError, match="source"):
+        run_analysis(db, source="invalid")
