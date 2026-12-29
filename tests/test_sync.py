@@ -316,3 +316,33 @@ def test_readings_without_interval_start_are_skipped(db: Database) -> None:
     assert result.errors == 0
     assert result.readings == 2
     assert db.query("SELECT COUNT(*) FROM readings") == [(2,)]
+
+
+def test_rate_sync_prefers_direct_debit_rows(db: Database) -> None:
+    client = StubClient()
+
+    def iter_unit_rates(product_code, tariff_code, **kwargs):
+        rows = copy.deepcopy(UNIT_RATES)
+        for row in rows:
+            row["payment_method"] = "DIRECT_DEBIT"
+        non_direct = copy.deepcopy(rows)
+        for row in non_direct:
+            row["payment_method"] = "NON_DIRECT_DEBIT"
+            row["value_inc_vat"] = 99.0
+            row["valid_from"] = (
+                datetime.fromisoformat(row["valid_from"].replace("Z", "+00:00"))
+                + timedelta(days=1)
+            ).isoformat()
+        return iter(rows + non_direct)
+
+    client.iter_unit_rates = iter_unit_rates
+
+    sync_all(client, db, "A-12345678", now=NOW)
+
+    values = db.query(
+        "SELECT value_inc_vat FROM rates WHERE rate_type = 'unit' ORDER BY valid_from"
+    )
+    assert values == [(12.0,), (13.0,)]
+    assert db.get_high_water(
+        "rates:unit:AGILE-24-04-03:E-1R-AGILE-24-04-03-L"
+    ) == datetime(2026, 1, 1, 0, 30, tzinfo=timezone.utc)

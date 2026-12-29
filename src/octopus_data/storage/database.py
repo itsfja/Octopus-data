@@ -21,6 +21,9 @@ TIMESTAMP_COLUMNS = {
     "ts",
     "start_ts",
     "end_ts",
+    "available_from",
+    "available_to",
+    "refreshed_at",
 }
 
 SCHEMA_STATEMENTS = [
@@ -57,6 +60,25 @@ SCHEMA_STATEMENTS = [
         value_exc_vat DOUBLE,
         value_inc_vat DOUBLE,
         PRIMARY KEY (product_code, tariff_code, rate_type, valid_from)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tariff_products (
+        product_code VARCHAR NOT NULL,
+        tariff_code VARCHAR NOT NULL,
+        region VARCHAR NOT NULL,
+        product_name VARCHAR,
+        description VARCHAR,
+        payment_method VARCHAR NOT NULL,
+        structure VARCHAR NOT NULL,
+        is_variable BOOLEAN,
+        is_tracker BOOLEAN,
+        is_restricted BOOLEAN,
+        term_months INTEGER,
+        available_from TIMESTAMPTZ,
+        available_to TIMESTAMPTZ,
+        refreshed_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (product_code, tariff_code, payment_method, region)
     )
     """,
     """
@@ -162,6 +184,22 @@ RATE_COLUMNS = (
     "valid_to",
     "value_exc_vat",
     "value_inc_vat",
+)
+TARIFF_PRODUCT_COLUMNS = (
+    "product_code",
+    "tariff_code",
+    "region",
+    "product_name",
+    "description",
+    "payment_method",
+    "structure",
+    "is_variable",
+    "is_tracker",
+    "is_restricted",
+    "term_months",
+    "available_from",
+    "available_to",
+    "refreshed_at",
 )
 HA_STATE_COLUMNS = (
     "entity_id",
@@ -284,6 +322,9 @@ class Database:
 
     def upsert_rates(self, rows: Iterable[dict]) -> int:
         return self._upsert("rates", RATE_COLUMNS, rows)
+
+    def upsert_tariff_products(self, rows: Iterable[dict]) -> int:
+        return self._upsert("tariff_products", TARIFF_PRODUCT_COLUMNS, rows)
 
     def upsert_ha_states(self, rows: Iterable[dict]) -> int:
         return self._upsert("ha_states", HA_STATE_COLUMNS, rows)

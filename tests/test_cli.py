@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,7 @@ from octopus_data.sources.octopus_api import OctopusApiError
 from octopus_data.sources.tesla_csv import TeslaImportResult
 from octopus_data.sync import SyncResult
 from octopus_data.sync_ha import SyncHAResult
+from octopus_data.tariff_refresh import TariffRefreshError
 
 ENV_VARS = (
     "OCTOPUS_API_KEY",
@@ -180,6 +182,7 @@ def test_analyse_list(clean_env: None, capsys: pytest.CaptureFixture[str]) -> No
 
     out = capsys.readouterr().out
     assert "tariff_compare" in out
+    assert "tariffs: Current tariff snapshot" in out
     assert "solar_sizing" in out
     assert "load_shift" in out
 
@@ -206,6 +209,71 @@ def test_analyse_tariff_compare(
     out = capsys.readouterr().out
     assert "Tariff comparison" in out
     assert helpers.TARIFF_B in out
+
+
+def test_analyse_tariffs(
+    clean_env: None, tmp_path, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "analysis.duckdb"
+    db = helpers.make_analysis_db(db_path)
+    helpers.add_tariff_products(db)
+    db.close()
+    monkeypatch.setenv("OCTOPUS_DB_PATH", str(db_path))
+
+    assert (
+        main(
+            [
+                "analyse",
+                "tariffs",
+                "--set",
+                "as_of=2026-01-08T12:00:00Z",
+            ]
+        )
+        == 0
+    )
+
+    out = capsys.readouterr().out
+    assert "Current tariff snapshot" in out
+    assert helpers.TARIFF_B in out
+
+
+def test_refresh_tariffs_success(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    captured = {}
+
+    def fake_refresh(settings, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            products=2,
+            tariffs=3,
+            rates=4,
+            errors=0,
+            output_path="snapshot.csv",
+            analysis=None,
+        )
+
+    monkeypatch.setattr(cli_module, "run_tariff_refresh", fake_refresh)
+
+    assert main(["refresh-tariffs", "--days", "180", "--output", "x.csv"]) == 0
+
+    assert captured == {"days": 180, "output": "x.csv"}
+    out = capsys.readouterr().out
+    assert "2 products, 3 tariffs, 4 rates" in out
+    assert "snapshot: snapshot.csv" in out
+
+
+def test_refresh_tariffs_failure(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fake_refresh(settings, **kwargs):
+        raise TariffRefreshError("API unavailable")
+
+    monkeypatch.setattr(cli_module, "run_tariff_refresh", fake_refresh)
+
+    assert main(["refresh-tariffs"]) == 2
+
+    assert "API unavailable" in capsys.readouterr().err
 
 
 def test_analyse_requires_module(

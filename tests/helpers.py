@@ -175,3 +175,30 @@ def make_analysis_db(path) -> Database:
     db.upsert_readings(readings)
     db.upsert_rates(rates)
     return db
+
+
+def add_tariff_products(
+    db: Database, refreshed_at: datetime | None = None
+) -> None:
+    refreshed_at = refreshed_at or datetime(2026, 1, 8, tzinfo=timezone.utc)
+    db.upsert_tariff_products(
+        [
+            {
+                "product_code": product,
+                "tariff_code": tariff,
+                "region": "G",
+                "product_name": f"Product {product[-1]}",
+                "description": "Test tariff",
+                "payment_method": "direct_debit_monthly",
+                "structure": "single_register",
+                "is_variable": False,
+                "is_tracker": False,
+                "is_restricted": False,
+                "term_months": 12,
+                "available_from": datetime(2025, 1, 1, tzinfo=timezone.utc),
+                "available_to": None,
+                "refreshed_at": refreshed_at,
+            }
+            for product, tariff in TARIFFS
+        ]
+    )

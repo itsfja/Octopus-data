@@ -104,6 +104,9 @@ class OctopusClient:
     def get_account(self, account_number: str) -> dict:
         return self._get(f"/accounts/{account_number}/")
 
+    def get_product(self, product_code: str) -> dict:
+        return self._get(f"/products/{product_code}/")
+
     def list_products(
         self, search: str | None = None, page_size: int = 100
     ) -> Iterator[dict]:
@@ -137,6 +140,19 @@ class OctopusClient:
             params,
         )
 
+    def iter_rates(
+        self,
+        product_code: str,
+        tariff_code: str,
+        endpoint: str,
+        *,
+        period_from: datetime | None = None,
+        page_size: int = DEFAULT_PAGE_SIZE,
+    ) -> Iterator[dict]:
+        return self._iter_rates(
+            product_code, tariff_code, endpoint, period_from, page_size
+        )
+
     def iter_unit_rates(
         self,
         product_code: str,
@@ -145,8 +161,12 @@ class OctopusClient:
         period_from: datetime | None = None,
         page_size: int = DEFAULT_PAGE_SIZE,
     ) -> Iterator[dict]:
-        return self._iter_rates(
-            product_code, tariff_code, "standard-unit-rates", period_from, page_size
+        return self.iter_rates(
+            product_code,
+            tariff_code,
+            "standard-unit-rates",
+            period_from=period_from,
+            page_size=page_size,
         )
 
     def iter_standing_charges(
@@ -157,8 +177,12 @@ class OctopusClient:
         period_from: datetime | None = None,
         page_size: int = DEFAULT_PAGE_SIZE,
     ) -> Iterator[dict]:
-        return self._iter_rates(
-            product_code, tariff_code, "standing-charges", period_from, page_size
+        return self.iter_rates(
+            product_code,
+            tariff_code,
+            "standing-charges",
+            period_from=period_from,
+            page_size=page_size,
         )
 
     def _iter_rates(
@@ -176,6 +200,15 @@ class OctopusClient:
             f"/products/{product_code}/electricity-tariffs/{tariff_code}/{endpoint}/",
             params,
         )
+
+
+def direct_debit_rate_rows(rows: list[dict]) -> list[dict]:
+    direct = [
+        row for row in rows if row.get("payment_method") == "DIRECT_DEBIT"
+    ]
+    if direct:
+        return direct
+    return [row for row in rows if not row.get("payment_method")]
 
 
 def extract_meter_agreements(account: dict) -> list[MeterAgreement]:

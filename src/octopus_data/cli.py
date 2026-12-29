@@ -11,7 +11,7 @@ from itertools import islice
 from typing import Any
 
 from octopus_data import __version__
-from octopus_data.analysis import AnalysisError
+from octopus_data.analysis import AnalysisError, AnalysisResult
 from octopus_data.analysis import registry as analysis_registry
 from octopus_data.config import load_settings
 from octopus_data.logging import setup_logging
@@ -34,6 +34,7 @@ from octopus_data.sync_ha import (
     SyncHAResult,
     run_sync_ha,
 )
+from octopus_data.tariff_refresh import TariffRefreshError, run_tariff_refresh
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -85,6 +86,21 @@ def build_parser() -> argparse.ArgumentParser:
     products_parser.add_argument("--search", help="Search term, e.g. 'agile' or 'go'.")
     products_parser.add_argument(
         "--max-results", type=int, default=50, help="Maximum products to list."
+    )
+
+    refresh_parser = subparsers.add_parser(
+        "refresh-tariffs",
+        help="Refresh public Octopus rate cards and save an annualised tariff snapshot.",
+    )
+    refresh_parser.add_argument(
+        "--days",
+        type=int,
+        default=365,
+        help="Days of actual usage to annualise (default: 365).",
+    )
+    refresh_parser.add_argument(
+        "--output",
+        help="CSV destination (default: <data dir>/tariff-refreshes/timestamped file).",
     )
 
     analyse_parser = subparsers.add_parser(
@@ -200,6 +216,29 @@ def _parse_extra_tariffs(values: list[str]) -> list[tuple[str, str]]:
     return tariffs
 
 
+def _print_analysis(result: AnalysisResult) -> None:
+    print(f"\n{result.title}\n{'=' * len(result.title)}")
+    print(result.summary)
+    for point in result.points_of_interest:
+        print(f"\n[{point.severity}] {point.title}\n  {point.detail}")
+    for name, table in result.tables.items():
+        print(f"\n-- {name} --")
+        if result.module == "tariffs" and name == "comparison":
+            table = table[
+                [
+                    "tariff_code",
+                    "product_name",
+                    "category",
+                    "total_cost_gbp",
+                    "vs_current_pct",
+                    "status",
+                    "rate_basis",
+                    "ranked",
+                ]
+            ]
+        print(table.to_string(index=False))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -255,6 +294,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         return 0
 
+    if args.command == "refresh-tariffs":
+        try:
+            result = run_tariff_refresh(
+                settings, days=args.days, output=args.output
+            )
+        except TariffRefreshError as exc:
+            print(f"refresh-tariffs failed: {exc}", file=sys.stderr)
+            return 2
+        message = (
+            f"tariff refresh complete: {result.products} products, "
+            f"{result.tariffs} tariffs, {result.rates} rates"
+        )
+        if result.errors:
+            message += f" ({result.errors} errors — see log)"
+        print(message)
+        print(f"snapshot: {result.output_path}")
+        if result.analysis:
+            _print_analysis(result.analysis)
+        return 0
+
     if args.command == "analyse":
         if args.list:
             for module in analysis_registry.all_modules():
@@ -276,13 +335,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except AnalysisError as exc:
             print(f"analyse failed: {exc}", file=sys.stderr)
             return 2
-        print(f"\n{result.title}\n{'=' * len(result.title)}")
-        print(result.summary)
-        for point in result.points_of_interest:
-            print(f"\n[{point.severity}] {point.title}\n  {point.detail}")
-        for name, table in result.tables.items():
-            print(f"\n-- {name} --")
-            print(table.to_string(index=False))
+        _print_analysis(result)
         return 0
 
     if args.command == "import-tesla":

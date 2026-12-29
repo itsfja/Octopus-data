@@ -10,6 +10,7 @@ from octopus_data.sources.octopus_api import (
     OctopusClient,
     classify_direction,
     derive_product_code,
+    direct_debit_rate_rows,
     extract_meter_agreements,
 )
 
@@ -150,6 +151,40 @@ def test_list_products_passes_search() -> None:
     call = session.calls[0]
     assert call["url"].endswith("/products/")
     assert call["params"]["search"] == "agile"
+
+
+def test_get_product_uses_product_endpoint() -> None:
+    session = FakeSession(
+        lambda url, params: FakeResponse({"next": None, "code": "AGILE"})
+    )
+    client = OctopusClient("secret-key", session=session)
+
+    result = client.get_product("AGILE")
+
+    assert result["code"] == "AGILE"
+    assert session.calls[0]["url"].endswith("/products/AGILE/")
+
+
+def test_iter_rates_uses_requested_rate_endpoint() -> None:
+    session = FakeSession(lambda url, params: FakeResponse({"next": None, "results": []}))
+    client = OctopusClient("secret-key", session=session)
+
+    list(client.iter_rates("PROD", "TARIFF", "day-unit-rates"))
+
+    assert session.calls[0]["url"].endswith(
+        "/products/PROD/electricity-tariffs/TARIFF/day-unit-rates/"
+    )
+
+
+def test_direct_debit_rate_rows_prefer_direct_debit() -> None:
+    rows = [
+        {"payment_method": "NON_DIRECT_DEBIT", "value": 30},
+        {"payment_method": "DIRECT_DEBIT", "value": 20},
+    ]
+
+    assert direct_debit_rate_rows(rows) == [rows[1]]
+    assert direct_debit_rate_rows([{"value": 10}]) == [{"value": 10}]
+    assert direct_debit_rate_rows([rows[0]]) == []
 
 
 def test_extract_meter_agreements() -> None:

@@ -3,7 +3,13 @@
 Importing this package registers all built-in modules with the registry.
 """
 
-from octopus_data.analysis import battery, load_shift, solar_sizing, tariff_compare  # noqa: F401
+from octopus_data.analysis import (  # noqa: F401
+    battery,
+    load_shift,
+    solar_sizing,
+    tariff_compare,
+    tariffs,
+)
 from octopus_data.analysis.base import (
     AnalysisError,
     AnalysisModule,
