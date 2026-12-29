@@ -430,8 +430,8 @@ octopus analyse heat_pump --days 30 --set prefix=number38
   audits counter resets. **Measured COP is heat output divided by electricity
   input**, not an average of the reported efficiency sensor.
 - Daily tables separate heating and hot water. Optional outdoor/flow temperature
-  tables show COP by temperature band, and the profile table shows the half-hour
-  operating pattern.
+  tables show COP by temperature band, and the profile table shows observed
+  half-hour slots without inventing readings for gaps.
 - Cost estimates use your current tariff's historical unit rates. **Standing
   charges are excluded.** Prices are assigned at interval-ending timestamps;
   gaps over 90 minutes are excluded from price matching but remain in energy
@@ -440,6 +440,23 @@ octopus analyse heat_pump --days 30 --set prefix=number38
 - myVAILLANT energy/efficiency sensors update **hourly**, so this does not
   provide exact half-hourly heat-pump measurements. The dashboard gains a
   **Heat pump (myVAILLANT)** tab with daily, price-band and coverage tables.
+
+**If you see `unknown_units`, `NaN`, or a flat zero report:** versions before
+0.8.1 could import reduced Home Assistant history with missing units and
+synthetic readings at daily chunk boundaries. After upgrading, refresh it with
+one explicit backfill (choose a start date within HA Recorder's retention):
+
+```powershell
+octopus sync-ha --entities vaillant --from 2026-11-29 --days 30
+octopus analyse heat_pump --days 30
+```
+
+An explicit `--from` backfill merges freshly downloaded rows without deleting
+existing local history. The analysis can recover missing units from other
+readings, but a backfill is still recommended to add full-metadata rows. If the
+counters remain flat or sparse, check their **last updated** times in Home
+Assistant, update myPyllant, and check for Vaillant API quota or service
+warnings; flat counters are not reported as proof of zero consumption.
 
 ## Optional: Tesla history CSV import (backfill)
 

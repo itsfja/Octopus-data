@@ -77,8 +77,8 @@ class HomeAssistantClient:
             params={
                 "filter_entity_id": entity_id,
                 "end_time": end.isoformat(),
-                "minimal_response": "false",
                 "significant_changes_only": "0",
+                "skip_initial_state": "1",
             },
         )
         entries: list[dict] = []
