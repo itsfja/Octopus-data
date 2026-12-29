@@ -8,7 +8,7 @@ from octopus_data.analysis import AnalysisError, registry
 def test_builtin_modules_registered() -> None:
     names = {module.name for module in registry.all_modules()}
 
-    assert {"tariff_compare", "solar_sizing", "load_shift"} <= names
+    assert {"tariff_compare", "solar_sizing", "load_shift", "battery"} <= names
 
 
 def test_unknown_module_raises() -> None:

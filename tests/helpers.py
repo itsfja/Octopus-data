@@ -43,6 +43,27 @@ def expected_total_cost(product: str) -> float:
     return expected_unit_cost(product) + STANDING_P[product] * DAYS / 100
 
 
+SOC_ENTITY = "sensor.powerwall_percentage_charged"
+
+
+def add_powerwall_states(db: Database, days: int = 2) -> None:
+    """Synthetic SoC series: 100% at slot 0, falling 1% per half-hour slot."""
+    rows = []
+    for day in range(days):
+        for slot in range(48):
+            ts = START + timedelta(days=day, minutes=30 * slot)
+            rows.append(
+                {
+                    "entity_id": SOC_ENTITY,
+                    "last_updated": ts,
+                    "state": str(100 - slot),
+                    "numeric_state": float(100 - slot),
+                    "unit": "%",
+                }
+            )
+    db.upsert_ha_states(rows)
+
+
 def make_analysis_db(path) -> Database:
     db = Database(path)
     db.upsert_meter_agreements(

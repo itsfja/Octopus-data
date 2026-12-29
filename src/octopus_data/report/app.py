@@ -30,9 +30,9 @@ def show_result(module_name: str, result) -> None:
         st.markdown(f"**{name.replace('_', ' ').title()}**")
         builder = CHART_BUILDERS.get((module_name, name))
         if builder is not None:
-            st.plotly_chart(builder(table), use_container_width=True)
+            st.plotly_chart(builder(table), width="stretch")
         with st.expander("Data"):
-            st.dataframe(table, use_container_width=True)
+            st.dataframe(table, width="stretch")
 
 
 def main() -> None:
@@ -67,7 +67,7 @@ def main() -> None:
             cols[1].metric("Consumption", f"{overview['kwh']:,.0f} kWh")
             cols[2].metric("Estimated cost", f"£{overview['cost_gbp']:,.2f}")
             cols[3].metric("Avg unit price", f"{overview['avg_price_p']:.1f} p/kWh")
-            st.plotly_chart(daily_usage_figure(overview["daily"]), use_container_width=True)
+            st.plotly_chart(daily_usage_figure(overview["daily"]), width="stretch")
 
     for tab, module in zip(module_tabs, modules):
         with tab:
@@ -96,6 +96,10 @@ def main() -> None:
                     params["battery_capacity_kwh"] = st.number_input(
                         "Battery capacity (kWh)", 1.0, 100.0, 8.0, 0.5
                     )
+            elif module.name == "battery":
+                params["reserve_percent"] = st.number_input(
+                    "Backup reserve (%)", 0.0, 100.0, 15.0, 1.0
+                )
             try:
                 result = module.run(db, params)
             except AnalysisError as exc:
@@ -109,13 +113,13 @@ def main() -> None:
             "SELECT interval_start, consumption_kwh FROM readings "
             "ORDER BY interval_start DESC LIMIT 500"
         )
-        st.dataframe(readings, use_container_width=True)
+        st.dataframe(readings, width="stretch")
         st.markdown("**Sync runs**")
         runs = db.query_df(
             "SELECT started_at, finished_at, status, details FROM sync_runs "
             "ORDER BY started_at DESC LIMIT 20"
         )
-        st.dataframe(runs, use_container_width=True)
+        st.dataframe(runs, width="stretch")
 
 
 main()

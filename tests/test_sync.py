@@ -236,6 +236,9 @@ def make_settings(**overrides) -> Settings:
         "data_dir": Path("data"),
         "db_path": Path(":memory:"),
         "log_level": "INFO",
+        "ha_url": None,
+        "ha_token": None,
+        "ha_entities": (),
     }
     values.update(overrides)
     return Settings(**values)

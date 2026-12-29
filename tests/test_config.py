@@ -10,6 +10,9 @@ ENV_VARS = (
     "OCTOPUS_DATA_DIR",
     "OCTOPUS_DB_PATH",
     "LOG_LEVEL",
+    "HA_URL",
+    "HA_TOKEN",
+    "HA_ENTITIES",
 )
 
 
@@ -28,6 +31,9 @@ def test_defaults(clean_env: None, tmp_path, monkeypatch) -> None:
     assert settings.data_dir == DEFAULT_DATA_DIR
     assert settings.db_path == DEFAULT_DATA_DIR / "octopus.duckdb"
     assert settings.log_level == "INFO"
+    assert settings.ha_url is None
+    assert settings.ha_token is None
+    assert settings.ha_entities == ()
 
 
 def test_env_overrides(clean_env: None, monkeypatch) -> None:
@@ -35,6 +41,9 @@ def test_env_overrides(clean_env: None, monkeypatch) -> None:
     monkeypatch.setenv("OCTOPUS_ACCOUNT_NUMBER", "A-12345678")
     monkeypatch.setenv("OCTOPUS_DATA_DIR", "R:\\OctopusData")
     monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("HA_URL", "http://ha.local:8123")
+    monkeypatch.setenv("HA_TOKEN", "ha-token")
+    monkeypatch.setenv("HA_ENTITIES", "sensor.a, sensor.b")
 
     settings = load_settings(env_file=None)
 
@@ -43,6 +52,9 @@ def test_env_overrides(clean_env: None, monkeypatch) -> None:
     assert str(settings.data_dir) == "R:\\OctopusData"
     assert str(settings.db_path) == "R:\\OctopusData/octopus.duckdb"
     assert settings.log_level == "DEBUG"
+    assert settings.ha_url == "http://ha.local:8123"
+    assert settings.ha_token == "ha-token"
+    assert settings.ha_entities == ("sensor.a", "sensor.b")
 
 
 def test_explicit_db_path(clean_env: None, monkeypatch) -> None:
