@@ -65,8 +65,12 @@ def test_get_history_parses_grouped_payload() -> None:
     assert [entry["state"] for entry in entries] == ["1", "2"]
     call = session.calls[0]
     assert call["url"].endswith(f"/api/history/period/{START.isoformat()}")
-    assert call["params"]["filter_entity_id"] == "sensor.a"
-    assert call["params"]["end_time"] == END.isoformat()
+    assert call["params"] == {
+        "filter_entity_id": "sensor.a",
+        "end_time": END.isoformat(),
+        "significant_changes_only": "0",
+        "skip_initial_state": "1",
+    }
 
 
 def test_error_status_raises() -> None:

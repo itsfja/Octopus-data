@@ -73,10 +73,12 @@ class HeatPump(AnalysisModule):
             if not frame.empty:
                 frames.append(frame)
             coverage.append(info)
+        self._validate_coverage(coverage, start, days)
         if not frames:
             raise AnalysisError(
-                "Not enough myVAILLANT counter history; at least two readings "
-                "per core sensor are required."
+                "No myVAILLANT counter intervals could be calculated. Check "
+                "that the energy sensors have at least two valid, non-negative "
+                "readings with recognised units."
             )
         energy = pd.concat(frames, ignore_index=True)
         energy, rate_error = self._attach_prices(db, energy, start, end, max_gap)
@@ -94,30 +96,10 @@ class HeatPump(AnalysisModule):
             info["priced_kwh"] = priced
             total = float(role_frame["kwh"].sum())
             info["price_coverage_pct"] = (
-                priced / total * 100 if total and info["role"] in ELECTRICITY_ROLES else None
+                priced / total * 100
+                if total and info["role"] in ELECTRICITY_ROLES
+                else ""
             )
-
-        daily = _daily_table(energy)
-        bands = _price_band_table(energy)
-        profile = _profile_table(energy)
-        tables = {
-            "daily": daily,
-            "price_bands": bands,
-            "profile": profile,
-            "coverage": pd.DataFrame(coverage),
-        }
-        for role, key in (
-            ("outdoor_temperature", "cop_outdoor"),
-            ("flow_temperature", "cop_flow"),
-        ):
-            if role not in entities:
-                continue
-            temperatures = self._temperature_frame(
-                db, entities[role], start, end
-            )
-            table = _cop_temperature_table(energy, temperatures)
-            if not table.empty:
-                tables[key] = table
 
         totals = {
             role: float(energy.loc[energy["role"] == role, "kwh"].sum())
@@ -125,15 +107,51 @@ class HeatPump(AnalysisModule):
         }
         electricity = totals["heating_electricity"] + totals["dhw_electricity"]
         output = totals["heating_output"] + totals["dhw_output"]
+        no_movement = electricity <= 0 and output <= 0
+
+        daily = _daily_table(energy)
+        bands = _price_band_table(energy)
+        profile = _profile_table(energy)
+        if no_movement:
+            daily = daily.iloc[0:0].copy()
+            bands = bands.iloc[0:0].copy()
+            profile = profile.iloc[0:0].copy()
+        tables = {
+            "daily": daily,
+            "price_bands": bands,
+            "profile": profile,
+            "coverage": pd.DataFrame(coverage),
+        }
+        if not no_movement:
+            for role, key in (
+                ("outdoor_temperature", "cop_outdoor"),
+                ("flow_temperature", "cop_flow"),
+            ):
+                if role not in entities:
+                    continue
+                temperatures = self._temperature_frame(
+                    db, entities[role], start, end
+                )
+                table = _cop_temperature_table(energy, temperatures)
+                if not table.empty:
+                    tables[key] = table
+
         cop = output / electricity if electricity else None
         period_days = max((end - start).total_seconds() / 86400, 1 / 48)
-        summary = (
-            f"Over {period_days:.1f} days ({start.date()} → {end.date()}), "
-            f"the heat pump used {electricity:,.1f} kWh electricity "
-            f"({totals['heating_electricity']:,.1f} heating + "
-            f"{totals['dhw_electricity']:,.1f} hot water) and delivered "
-            f"{output:,.1f} kWh heat."
-        )
+        if no_movement:
+            summary = (
+                f"Over {period_days:.1f} days ({start.date()} → {end.date()}), "
+                "no energy-counter movement was measured in the available "
+                "history; this does not prove zero consumption."
+            )
+        else:
+            summary = (
+                f"Over {period_days:.1f} days ({start.date()} → {end.date()}), "
+                f"the heat pump used {electricity:,.1f} kWh electricity "
+                f"({totals['heating_electricity']:,.1f} heating + "
+                f"{totals['dhw_electricity']:,.1f} hot water) and delivered "
+                f"{output:,.1f} kWh heat."
+            )
         if cop is not None:
             summary += f" Measured combined COP: {cop:.2f}."
         heating_cop = _ratio(totals["heating_output"], totals["heating_electricity"])
@@ -146,7 +164,7 @@ class HeatPump(AnalysisModule):
         priced_electricity = float(energy["priced_electricity_kwh"].sum())
         price_coverage = priced_electricity / electricity * 100 if electricity else 0.0
         total_cost = energy["cost_gbp"].sum(min_count=1)
-        if pd.notna(total_cost):
+        if pd.notna(total_cost) and not no_movement:
             summary += (
                 f" Estimated unit-energy cost: £{float(total_cost):,.2f} "
                 f"(standing charges excluded; {price_coverage:.0f}% of "
@@ -173,6 +191,32 @@ class HeatPump(AnalysisModule):
                 severity="warning",
             ),
         ]
+        if no_movement:
+            points.append(
+                PointOfInterest(
+                    title="No usable energy movement",
+                    detail=(
+                        "The available counters are flat. The heat pump may have "
+                        "been off, but sparse or stale myVAILLANT cloud data can "
+                        "look identical; check each energy sensor's last_updated "
+                        "time in Home Assistant before drawing conclusions."
+                    ),
+                    severity="warning",
+                )
+            )
+        inferred_units = int(sum(info["inferred_units"] for info in coverage))
+        if inferred_units:
+            points.append(
+                PointOfInterest(
+                    title=f"Recovered units for {inferred_units} history rows",
+                    detail=(
+                        "Home Assistant omitted unit metadata from these rows; "
+                        "the entity's other readings supplied it. Run an explicit "
+                        "sync-ha --from backfill to replace the reduced rows."
+                    ),
+                    severity="warning",
+                )
+            )
         if rate_error:
             points.append(
                 PointOfInterest(
@@ -181,7 +225,7 @@ class HeatPump(AnalysisModule):
                     severity="warning",
                 )
             )
-        elif price_coverage < 95:
+        elif electricity and price_coverage < 95:
             points.append(
                 PointOfInterest(
                     title=f"Only {price_coverage:.0f}% of electricity has tariff prices",
@@ -251,6 +295,33 @@ class HeatPump(AnalysisModule):
             )
         return entities
 
+    def _validate_coverage(
+        self,
+        coverage: list[dict[str, Any]],
+        start: datetime,
+        days: int,
+    ) -> None:
+        problems = []
+        for info in coverage:
+            if (
+                info["role"] in VAILLANT_CORE_ROLES
+                and info["usable_samples"] < 2
+            ):
+                problems.append(
+                    f"{info['role']}: {info['usable_samples']} of "
+                    f"{info['samples']} numeric readings are usable; "
+                    f"{info['unknown_units']} have no recognised unit"
+                )
+        if problems:
+            raise AnalysisError(
+                "Not enough usable myVAILLANT counter history ("
+                + "; ".join(problems)
+                + "). Re-run 'octopus sync-ha --entities vaillant --from "
+                f"{start.date()} --days {days}' to replace reduced history "
+                "rows, and check that the myPyllant energy sensors are "
+                "updating in Home Assistant."
+            )
+
     def _bounds(
         self, db: Database, entities: dict[str, str], days: int
     ) -> tuple[datetime, datetime]:
@@ -285,12 +356,33 @@ class HeatPump(AnalysisModule):
             """,
             (entity_id, start, end),
         )
+        unit_rows = db.query(
+            "SELECT DISTINCT unit FROM ha_states "
+            "WHERE entity_id = ? AND unit IS NOT NULL",
+            (entity_id,),
+        )
+        known_units = {
+            normalized
+            for row in unit_rows
+            if (normalized := _normalized_energy_unit(row[0])) is not None
+        }
+        default_unit = known_units.pop() if len(known_units) == 1 else None
+        original_units = frame["unit"].map(_normalized_energy_unit)
+        resolved_units = original_units.ffill().bfill()
+        if default_unit is not None:
+            resolved_units = resolved_units.fillna(default_unit)
+        inferred_units = int(
+            (original_units.isna() & resolved_units.notna()).sum()
+        )
+        frame["resolved_unit"] = resolved_units
+
         rows = []
         previous: tuple[datetime, float] | None = None
         resets = 0
         unknown_units = 0
+        usable_samples = 0
         for row in frame.itertuples(index=False):
-            factor = _energy_factor(row.unit)
+            factor = _energy_factor(row.resolved_unit)
             if factor is None:
                 unknown_units += 1
                 previous = None
@@ -300,6 +392,7 @@ class HeatPump(AnalysisModule):
             if value < 0:
                 previous = None
                 continue
+            usable_samples += 1
             if previous is not None:
                 previous_ts, previous_value = previous
                 gap = (timestamp - previous_ts).total_seconds() / 60
@@ -325,12 +418,14 @@ class HeatPump(AnalysisModule):
             "first_reading": frame["last_updated"].min() if not frame.empty else None,
             "last_reading": frame["last_updated"].max() if not frame.empty else None,
             "samples": len(frame),
+            "usable_samples": usable_samples,
             "intervals": len(result),
             "energy_kwh": float(result["kwh"].sum()) if not result.empty else 0.0,
             "resets": resets,
             "long_gaps": int((result["gap_minutes"] > max_gap).sum())
             if not result.empty
             else 0,
+            "inferred_units": inferred_units,
             "unknown_units": unknown_units,
         }
         return result, info
@@ -405,8 +500,13 @@ class HeatPump(AnalysisModule):
         return frame[["ts", "temperature_c"]].dropna()
 
 
-def _energy_factor(unit: object) -> float | None:
+def _normalized_energy_unit(unit: object) -> str | None:
     normalized = str(unit or "").strip().lower()
+    return normalized if normalized in ("wh", "kwh", "mwh") else None
+
+
+def _energy_factor(unit: object) -> float | None:
+    normalized = _normalized_energy_unit(unit)
     return {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}.get(normalized)
 
 
@@ -443,7 +543,7 @@ def _daily_table(energy: pd.DataFrame) -> pd.DataFrame:
     daily = daily.merge(
         grouped["is_reset"].sum().rename("resets"), on="day", how="left"
     )
-    return _add_derived_columns(daily, "day")
+    return _drop_all_na_columns(_add_derived_columns(daily, "day"))
 
 
 def _profile_table(energy: pd.DataFrame) -> pd.DataFrame:
@@ -459,16 +559,7 @@ def _profile_table(energy: pd.DataFrame) -> pd.DataFrame:
         on="slot",
         how="left",
     )
-    profile = _add_derived_columns(profile, "slot")
-    complete = pd.DataFrame({"slot": range(48)}).merge(
-        profile, on="slot", how="left"
-    )
-    for column in COLUMN_NAMES.values():
-        complete[column] = complete[column].fillna(0.0)
-    complete["priced_electricity_kwh"] = complete[
-        "priced_electricity_kwh"
-    ].fillna(0.0)
-    return _add_derived_columns(complete, "slot")
+    return _drop_all_na_columns(_add_derived_columns(profile, "slot"))
 
 
 def _pivot_energy(energy: pd.DataFrame, index: str) -> pd.DataFrame:
@@ -506,6 +597,12 @@ def _add_derived_columns(frame: pd.DataFrame, index: str) -> pd.DataFrame:
             * 100
         )
     return frame.sort_values(index).reset_index(drop=True)
+
+
+def _drop_all_na_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    return frame.dropna(axis=1, how="all")
 
 
 def _price_band_table(energy: pd.DataFrame) -> pd.DataFrame:

@@ -64,9 +64,9 @@ def test_profile_and_coverage_tables(db: Database) -> None:
     profile = result.tables["profile"]
     coverage = result.tables["coverage"].set_index("role")
 
-    assert len(profile) == 48
+    assert len(profile) == 24
     assert profile["heating_electricity_kwh"].sum() == pytest.approx(48.0)
-    assert profile["slot"].tolist() == list(range(48))
+    assert profile["slot"].tolist() == list(range(0, 48, 2))
     assert coverage.loc["heating_electricity", "price_coverage_pct"] == pytest.approx(100.0)
     assert coverage.loc["dhw_electricity", "price_coverage_pct"] == pytest.approx(100.0)
     assert coverage.loc["heating_electricity", "resets"] == 0
@@ -88,9 +88,10 @@ def add_counter(
     db: Database,
     role: str,
     readings: list[tuple[int, float]],
+    units: list[str | None] | None = None,
 ) -> None:
     rows = []
-    for hour, kwh in readings:
+    for index, (hour, kwh) in enumerate(readings):
         value = kwh * 1000
         rows.append(
             {
@@ -98,7 +99,7 @@ def add_counter(
                 "last_updated": helpers.START + timedelta(hours=hour),
                 "state": str(value),
                 "numeric_state": value,
-                "unit": "Wh",
+                "unit": units[index] if units is not None else "Wh",
             }
         )
     db.upsert_ha_states(rows)
@@ -136,6 +137,66 @@ def test_counter_reset_and_long_gap_are_audited(tmp_path) -> None:
         "2 resets, 2 long gaps" in point.title
         for point in result.points_of_interest
     )
+    db.close()
+
+
+def test_missing_history_units_are_inferred(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "missing-units.duckdb")
+    hours = [0, 24, 48, 72]
+    electricity = [0.0, 1.0, 2.0, 3.0]
+    units = ["Wh", None, None, "Wh"]
+    add_counter(db, "heating_electricity", list(zip(hours, electricity)), units)
+    add_counter(
+        db,
+        "heating_output",
+        [(hour, value * 3.5) for hour, value in zip(hours, electricity)],
+        units,
+    )
+
+    result = run_analysis(db, days=4)
+    coverage = result.tables["coverage"].set_index("role")
+    row = coverage.loc["heating_electricity"]
+
+    assert result.tables["daily"]["heating_electricity_kwh"].sum() == pytest.approx(3.0)
+    assert result.tables["daily"]["heating_output_kwh"].sum() == pytest.approx(10.5)
+    assert "Heating COP: 3.50" in result.summary
+    assert "dhw_cop" not in result.tables["daily"].columns
+    assert result.tables["profile"]["slot"].tolist() == [0]
+    assert row["samples"] == 4
+    assert row["usable_samples"] == 4
+    assert row["inferred_units"] == 2
+    assert row["unknown_units"] == 0
+    assert row["long_gaps"] == 3
+    for table in result.tables.values():
+        assert not table.isna().any().any()
+    db.close()
+
+
+def test_unusable_history_raises_actionable_error(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "unknown-units.duckdb")
+    readings = [(0, 0.0), (1, 1.0), (2, 2.0)]
+    add_counter(db, "heating_electricity", readings, [None, None, None])
+    add_counter(db, "heating_output", readings, [None, None, None])
+
+    with pytest.raises(AnalysisError, match="recognised unit"):
+        run_analysis(db, days=2)
+
+    db.close()
+
+
+def test_flat_counters_are_not_reported_as_measured_zero_consumption(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "flat-counters.duckdb")
+    readings = [(0, 5.0), (1, 5.0), (2, 5.0)]
+    add_counter(db, "heating_electricity", readings)
+    add_counter(db, "heating_output", [(hour, 17.5) for hour, _ in readings])
+
+    result = run_analysis(db, days=2)
+
+    assert "no energy-counter movement" in result.summary
+    assert "Measured combined COP" not in result.summary
+    assert result.tables["daily"].empty
+    assert result.tables["profile"].empty
+    assert any("stale" in point.detail for point in result.points_of_interest)
     db.close()
 
 

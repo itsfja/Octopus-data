@@ -120,6 +120,68 @@ def test_backfill_from_overrides_high_water(db: Database) -> None:
     assert client.calls[0][1] == backfill
 
 
+def test_explicit_backfill_replaces_reduced_history(db: Database) -> None:
+    db.upsert_ha_states(
+        [
+            {
+                "entity_id": "sensor.a",
+                "last_updated": NOW - timedelta(hours=12),
+                "state": "1",
+                "numeric_state": 1.0,
+                "unit": None,
+            },
+            {
+                "entity_id": "sensor.a",
+                "last_updated": NOW - timedelta(hours=2),
+                "state": "1",
+                "numeric_state": 1.0,
+                "unit": None,
+            },
+        ]
+    )
+    clean = entry("sensor.a", "2", NOW - timedelta(hours=2), unit="Wh")
+    client = StubHAClient({"sensor.a": [clean]})
+
+    result = sync_ha(
+        client,
+        db,
+        ["sensor.a"],
+        now=NOW,
+        backfill_from=NOW - timedelta(days=1),
+    )
+
+    assert result.states == 1
+    assert db.query("SELECT state, numeric_state, unit FROM ha_states") == [
+        ("2", 2.0, "Wh")
+    ]
+
+
+def test_failed_backfill_preserves_existing_history(db: Database) -> None:
+    db.upsert_ha_states(
+        [
+            {
+                "entity_id": "sensor.a",
+                "last_updated": NOW - timedelta(hours=2),
+                "state": "1",
+                "numeric_state": 1.0,
+                "unit": "Wh",
+            }
+        ]
+    )
+    client = StubHAClient(failing=("sensor.a",))
+
+    result = sync_ha(
+        client,
+        db,
+        ["sensor.a"],
+        now=NOW,
+        backfill_from=NOW - timedelta(days=1),
+    )
+
+    assert result.errors == 1
+    assert db.query("SELECT state, unit FROM ha_states") == [("1", "Wh")]
+
+
 def test_run_sync_ha_requires_config() -> None:
     settings = Settings(
         octopus_api_key=None,
