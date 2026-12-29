@@ -97,6 +97,18 @@ def main() -> None:
                         "Battery capacity (kWh)", 1.0, 100.0, 8.0, 0.5
                     )
             elif module.name == "battery":
+                source = st.selectbox(
+                    "SoC data source",
+                    ["ha", "tesla"],
+                    format_func=lambda value: (
+                        "Home Assistant (live)" if value == "ha" else "Tesla CSV import"
+                    ),
+                )
+                params["soc_source"] = source
+                if source == "ha":
+                    params["soc_entity"] = st.text_input(
+                        "SoC entity", "sensor.powerwall_percentage_charged"
+                    )
                 params["reserve_percent"] = st.number_input(
                     "Backup reserve (%)", 0.0, 100.0, 15.0, 1.0
                 )

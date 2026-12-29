@@ -20,6 +20,7 @@ from octopus_data.sources.octopus_api import (
     OctopusClient,
     extract_meter_agreements,
 )
+from octopus_data.sources.tesla_csv import import_folder
 from octopus_data.storage.database import Database
 from octopus_data.sync import (
     DEFAULT_CONSUMPTION_DAYS,
@@ -103,6 +104,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY=VALUE",
         help="Module-specific parameter, e.g. --set system_size_kwp=6 (repeatable).",
+    )
+
+    import_parser = subparsers.add_parser(
+        "import-tesla",
+        help="Import a Tesla Powerwall history download folder into DuckDB.",
+    )
+    import_parser.add_argument(
+        "folder",
+        help="Folder with battery_level_15min.csv, power_5min.csv, energy.csv, outages.csv, site_info.json",
     )
 
     sync_ha_parser = subparsers.add_parser(
@@ -273,6 +283,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name, table in result.tables.items():
             print(f"\n-- {name} --")
             print(table.to_string(index=False))
+        return 0
+
+    if args.command == "import-tesla":
+        try:
+            with Database(settings.db_path) as db:
+                result = import_folder(db, args.folder)
+        except FileNotFoundError as exc:
+            print(f"import-tesla failed: {exc}", file=sys.stderr)
+            return 2
+        print(
+            f"import complete: {result.battery_level} SoC readings, "
+            f"{result.power} power rows, {result.energy} energy rows, "
+            f"{result.outages} outages, {result.site_keys} site keys"
+        )
         return 0
 
     if args.command == "sync-ha":

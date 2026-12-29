@@ -18,6 +18,9 @@ TIMESTAMP_COLUMNS = {
     "interval_start",
     "interval_end",
     "last_updated",
+    "ts",
+    "start_ts",
+    "end_ts",
 }
 
 SCHEMA_STATEMENTS = [
@@ -64,6 +67,57 @@ SCHEMA_STATEMENTS = [
         numeric_state DOUBLE,
         unit VARCHAR,
         PRIMARY KEY (entity_id, last_updated)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tesla_battery_level (
+        ts TIMESTAMPTZ PRIMARY KEY,
+        soe DOUBLE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tesla_power (
+        ts TIMESTAMPTZ PRIMARY KEY,
+        solar_kw DOUBLE,
+        battery_kw DOUBLE,
+        grid_kw DOUBLE,
+        home_kw DOUBLE,
+        generator_kw DOUBLE,
+        grid_services_kw DOUBLE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tesla_energy (
+        ts TIMESTAMPTZ PRIMARY KEY,
+        solar_energy_exported DOUBLE,
+        generator_energy_exported DOUBLE,
+        grid_energy_imported DOUBLE,
+        grid_services_energy_imported DOUBLE,
+        grid_services_energy_exported DOUBLE,
+        grid_energy_exported_from_solar DOUBLE,
+        grid_energy_exported_from_generator DOUBLE,
+        grid_energy_exported_from_battery DOUBLE,
+        battery_energy_exported DOUBLE,
+        battery_energy_imported_from_grid DOUBLE,
+        battery_energy_imported_from_solar DOUBLE,
+        battery_energy_imported_from_generator DOUBLE,
+        consumer_energy_imported_from_grid DOUBLE,
+        consumer_energy_imported_from_solar DOUBLE,
+        consumer_energy_imported_from_battery DOUBLE,
+        consumer_energy_imported_from_generator DOUBLE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tesla_outages (
+        start_ts TIMESTAMPTZ PRIMARY KEY,
+        end_ts TIMESTAMPTZ,
+        duration_minutes DOUBLE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tesla_site (
+        key VARCHAR PRIMARY KEY,
+        value VARCHAR
     )
     """,
     """
@@ -116,6 +170,37 @@ HA_STATE_COLUMNS = (
     "numeric_state",
     "unit",
 )
+TESLA_BATTERY_LEVEL_COLUMNS = ("ts", "soe")
+TESLA_POWER_COLUMNS = (
+    "ts",
+    "solar_kw",
+    "battery_kw",
+    "grid_kw",
+    "home_kw",
+    "generator_kw",
+    "grid_services_kw",
+)
+TESLA_ENERGY_COLUMNS = (
+    "ts",
+    "solar_energy_exported",
+    "generator_energy_exported",
+    "grid_energy_imported",
+    "grid_services_energy_imported",
+    "grid_services_energy_exported",
+    "grid_energy_exported_from_solar",
+    "grid_energy_exported_from_generator",
+    "grid_energy_exported_from_battery",
+    "battery_energy_exported",
+    "battery_energy_imported_from_grid",
+    "battery_energy_imported_from_solar",
+    "battery_energy_imported_from_generator",
+    "consumer_energy_imported_from_grid",
+    "consumer_energy_imported_from_solar",
+    "consumer_energy_imported_from_battery",
+    "consumer_energy_imported_from_generator",
+)
+TESLA_OUTAGE_COLUMNS = ("start_ts", "end_ts", "duration_minutes")
+TESLA_SITE_COLUMNS = ("key", "value")
 
 
 class Database:
@@ -157,8 +242,23 @@ class Database:
         return self._conn.execute(sql, params).fetchdf()
 
     def _upsert(
-        self, table: str, columns: tuple[str, ...], rows: Iterable[dict]
+        self, table: str, columns: tuple[str, ...], rows: Iterable[dict] | pd.DataFrame
     ) -> int:
+        if isinstance(rows, pd.DataFrame):
+            frame = rows.loc[:, list(columns)].copy()
+            if frame.empty:
+                return 0
+            for column in columns:
+                if column in TIMESTAMP_COLUMNS:
+                    frame[column] = pd.to_datetime(frame[column], utc=True)
+                else:
+                    values = frame[column].astype(object)
+                    frame[column] = values.where(values.notna(), None)
+            self._conn.execute(
+                f"INSERT OR REPLACE INTO {table} ({', '.join(columns)}) "
+                f"SELECT {', '.join(columns)} FROM frame"
+            )
+            return len(frame)
         rows = list(rows)
         if not rows:
             return 0
@@ -187,6 +287,21 @@ class Database:
 
     def upsert_ha_states(self, rows: Iterable[dict]) -> int:
         return self._upsert("ha_states", HA_STATE_COLUMNS, rows)
+
+    def upsert_tesla_battery_level(self, rows) -> int:
+        return self._upsert("tesla_battery_level", TESLA_BATTERY_LEVEL_COLUMNS, rows)
+
+    def upsert_tesla_power(self, rows) -> int:
+        return self._upsert("tesla_power", TESLA_POWER_COLUMNS, rows)
+
+    def upsert_tesla_energy(self, rows) -> int:
+        return self._upsert("tesla_energy", TESLA_ENERGY_COLUMNS, rows)
+
+    def upsert_tesla_outages(self, rows) -> int:
+        return self._upsert("tesla_outages", TESLA_OUTAGE_COLUMNS, rows)
+
+    def upsert_tesla_site(self, rows) -> int:
+        return self._upsert("tesla_site", TESLA_SITE_COLUMNS, rows)
 
     def get_high_water(self, sync_key: str) -> datetime | None:
         rows = self.query(

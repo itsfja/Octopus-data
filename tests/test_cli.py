@@ -9,6 +9,7 @@ import octopus_data.cli as cli_module
 from octopus_data import __version__
 from octopus_data.cli import main
 from octopus_data.sources.octopus_api import OctopusApiError
+from octopus_data.sources.tesla_csv import TeslaImportResult
 from octopus_data.sync import SyncResult
 from octopus_data.sync_ha import SyncHAResult
 
@@ -231,6 +232,33 @@ def test_sync_reports_errors(
     out = capsys.readouterr().out
     assert "sync complete: 1 meter agreements, 2 readings, 3 rates" in out
     assert "2 errors" in out
+
+
+def test_import_tesla_success(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str], tmp_path
+) -> None:
+    monkeypatch.setattr(
+        cli_module,
+        "import_folder",
+        lambda db, folder: TeslaImportResult(
+            battery_level=2, power=3, energy=4, outages=1, site_keys=5
+        ),
+    )
+
+    assert main(["import-tesla", str(tmp_path)]) == 0
+
+    assert (
+        "2 SoC readings, 3 power rows, 4 energy rows, 1 outages, 5 site keys"
+        in capsys.readouterr().out
+    )
+
+
+def test_import_tesla_missing_folder(
+    clean_env: None, capsys: pytest.CaptureFixture[str], tmp_path
+) -> None:
+    assert main(["import-tesla", str(tmp_path / "nope")]) == 2
+
+    assert "not found" in capsys.readouterr().err
 
 
 def test_sync_ha_requires_config(

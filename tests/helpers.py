@@ -64,6 +64,59 @@ def add_powerwall_states(db: Database, days: int = 2) -> None:
     db.upsert_ha_states(rows)
 
 
+def add_tesla_battery_level(db: Database, days: int = 2) -> None:
+    rows = []
+    for day in range(days):
+        for slot in range(48):
+            rows.append(
+                {
+                    "ts": START + timedelta(days=day, minutes=30 * slot),
+                    "soe": float(100 - slot),
+                }
+            )
+    db.upsert_tesla_battery_level(rows)
+
+
+def add_tesla_energy(db: Database, days: int = 2) -> None:
+    """One interval row per day: 3 kWh charge, 2.7 kWh discharge (90%)."""
+    rows = []
+    for day in range(days):
+        rows.append(
+            {
+                "ts": START + timedelta(days=day),
+                "solar_energy_exported": 5000.0,
+                "generator_energy_exported": None,
+                "grid_energy_imported": 3000.0,
+                "grid_services_energy_imported": None,
+                "grid_services_energy_exported": None,
+                "grid_energy_exported_from_solar": None,
+                "grid_energy_exported_from_generator": None,
+                "grid_energy_exported_from_battery": None,
+                "battery_energy_exported": 2700.0,
+                "battery_energy_imported_from_grid": 1000.0,
+                "battery_energy_imported_from_solar": 2000.0,
+                "battery_energy_imported_from_generator": None,
+                "consumer_energy_imported_from_grid": 3000.0,
+                "consumer_energy_imported_from_solar": 1000.0,
+                "consumer_energy_imported_from_battery": 2700.0,
+                "consumer_energy_imported_from_generator": None,
+            }
+        )
+    db.upsert_tesla_energy(rows)
+
+
+def add_tesla_outages(db: Database) -> None:
+    db.upsert_tesla_outages(
+        [
+            {
+                "start_ts": START + timedelta(days=1),
+                "end_ts": START + timedelta(days=1, minutes=30),
+                "duration_minutes": 30.0,
+            }
+        ]
+    )
+
+
 def make_analysis_db(path) -> Database:
     db = Database(path)
     db.upsert_meter_agreements(

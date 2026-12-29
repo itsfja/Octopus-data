@@ -57,6 +57,50 @@ def test_lowest_slot_point(db: Database) -> None:
     assert any("23:30" in point.title for point in result.points_of_interest)
 
 
+def test_tesla_source(db: Database) -> None:
+    helpers.add_tesla_battery_level(db)
+
+    result = registry.run("battery", db, {"soc_source": "tesla"})
+    daily = result.tables["daily"]
+
+    assert len(daily) == 2
+    assert daily["min_soe"].min() == 53
+    assert daily["avg_soe"].iloc[0] == pytest.approx(76.5)
+    assert any(
+        "octopus import-tesla" in point.detail
+        for point in result.points_of_interest
+    )
+
+
+def test_energy_daily_and_efficiency(db: Database) -> None:
+    helpers.add_tesla_energy(db)
+
+    result = registry.run("battery", db, {})
+    energy = result.tables["energy_daily"]
+
+    assert len(energy) == 2
+    assert energy["charge_kwh"].iloc[0] == pytest.approx(3.0)
+    assert energy["discharge_kwh"].iloc[0] == pytest.approx(2.7)
+    assert energy["solar_kwh"].iloc[0] == pytest.approx(5.0)
+    assert energy["home_kwh"].iloc[0] == pytest.approx(6.7)
+    assert any(
+        "Round-trip efficiency 90%" in point.title
+        for point in result.points_of_interest
+    )
+    assert "round-trip efficiency 90%" in result.summary
+
+
+def test_outages_table_and_point(db: Database) -> None:
+    helpers.add_tesla_outages(db)
+
+    result = registry.run("battery", db, {})
+
+    assert "outages" in result.tables
+    assert any(
+        "grid outages" in point.title for point in result.points_of_interest
+    )
+
+
 def test_no_ha_data_raises(tmp_path) -> None:
     with Database(tmp_path / "empty.duckdb") as db:
         with pytest.raises(AnalysisError, match="sync-ha"):

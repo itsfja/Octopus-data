@@ -252,8 +252,10 @@ What is inside:
   usage your battery could cover — an upper bound, since winter solar shortfall
   can stop it recharging fully.
 - **Battery (Powerwall)** — *measured* state of charge by day, half-hour slot
-  and tariff price band, from your Home Assistant history (needs `sync-ha`,
-  see below). Set your backup reserve to see time spent below it.
+  and tariff price band, from Home Assistant history (`sync-ha`) or a Tesla
+  history download (`import-tesla`) — pick the source in the tab. Also shows
+  daily energy totals, round-trip efficiency and outages when Tesla energy
+  data is imported. Set your backup reserve to see time spent below it.
 - **Data** — recent raw readings and the sync-run history.
 
 Use the **sidebar slider** to change the analysis window (7–365 days).
@@ -320,6 +322,34 @@ octopus analyse battery --set reserve_percent=15
 - The dashboard gains a **Battery (Powerwall)** tab automatically, with a
   backup-reserve input.
 - You can revoke the token anytime from the same HA Security page.
+
+## Optional: Tesla history CSV import (backfill)
+
+If you downloaded your Powerwall history with **powerwall-history** (or a
+similar tool), import the whole folder in one command:
+
+```powershell
+octopus import-tesla C:\Users\you\Powerwall-data
+octopus analyse battery --set soc_source=tesla --days 400
+```
+
+Expected files (all optional; missing ones are skipped):
+
+| File | Contents | How it's stored |
+| --- | --- | --- |
+| `battery_level_15min.csv` | `timestamp,soe` — SoC % every 15 min | `tesla_battery_level` |
+| `power_5min.csv` | solar/battery/grid/home power in **watts** every 5 min | `tesla_power`, converted to **kW**; signs kept (battery negative = charging, grid positive = import) |
+| `energy.csv` | per-interval energy components in **Wh** | `tesla_energy` — drives daily totals and round-trip efficiency |
+| `outages.csv` | outage start/end/duration | `tesla_outages` |
+| `site_info.json` | installation date, reserve, mode | `tesla_site` metadata |
+
+- Mixed timezones (`+01:00` and `Z`) are normalised to UTC.
+- Re-running the import is safe — it's idempotent, so re-import after a fresh
+  download to extend history.
+- In the dashboard's **Battery** tab, choose **SoC data source → Tesla CSV
+  import** (or Home Assistant) to switch between backfill and live data.
+- Round-trip efficiency is computed from Tesla's component columns and is
+  **indicative** — it isn't a cell-level measurement.
 
 ## Your regular routine
 
