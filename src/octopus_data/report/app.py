@@ -91,6 +91,11 @@ def main() -> None:
                 params["flexible_fraction"] = st.slider(
                     "Flexible usage share", 0.0, 1.0, 0.2, 0.05
                 )
+                if st.checkbox("I have a home battery", value=False):
+                    params["has_battery"] = True
+                    params["battery_capacity_kwh"] = st.number_input(
+                        "Battery capacity (kWh)", 1.0, 100.0, 8.0, 0.5
+                    )
             try:
                 result = module.run(db, params)
             except AnalysisError as exc:
