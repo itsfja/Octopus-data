@@ -179,10 +179,22 @@ def battery_bands_figure(df: pd.DataFrame) -> go.Figure:
     return _style(fig, "Average SoC by tariff price band")
 
 
+def battery_energy_figure(df: pd.DataFrame) -> go.Figure:
+    fig = px.bar(
+        df,
+        x="day",
+        y=["charge_kwh", "discharge_kwh", "solar_kwh", "grid_import_kwh", "home_kwh"],
+        barmode="group",
+        labels={"day": "Day", "value": "kWh", "variable": ""},
+    )
+    return _style(fig, "Daily energy: battery charge/discharge, solar, grid, home")
+
+
 CHART_BUILDERS: dict[tuple[str, str], FigureBuilder] = {
     ("battery", "daily"): battery_daily_figure,
     ("battery", "profile"): battery_profile_figure,
     ("battery", "bands"): battery_bands_figure,
+    ("battery", "energy_daily"): battery_energy_figure,
     ("tariff_compare", "comparison"): tariff_comparison_figure,
     ("tariff_compare", "daily_actual"): daily_cost_figure,
     ("solar_sizing", "monthly"): solar_monthly_figure,
