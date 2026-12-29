@@ -245,7 +245,12 @@ What is inside:
 - **Solar panel sizing** — adjust system size, yield, export rate and install
   cost; see self-consumption, export income and payback update live.
 - **Load shifting opportunities** — your usage vs prices by half-hour, spend by
-  price band, and estimated savings from shifting flexible usage.
+  price band, and estimated savings from shifting flexible usage. It first
+  checks whether your usage is *already* shifted towards cheap periods (common
+  if a battery does the shifting for you) and treats savings as an upper bound
+  in that case. Tick **"I have a home battery"** to see what share of peak
+  usage your battery could cover — an upper bound, since winter solar shortfall
+  can stop it recharging fully.
 - **Battery (Powerwall)** — *measured* state of charge by day, half-hour slot
   and tariff price band, from your Home Assistant history (needs `sync-ha`,
   see below). Set your backup reserve to see time spent below it.
@@ -262,6 +267,7 @@ octopus analyse --list
 octopus analyse tariff_compare
 octopus analyse solar_sizing --set system_size_kwp=6 --set install_cost_gbp=9000
 octopus analyse load_shift --days 90 --set flexible_fraction=0.3
+octopus analyse load_shift --set has_battery=true --set battery_capacity_kwh=8
 ```
 
 Each prints a summary, points of interest and the underlying tables.

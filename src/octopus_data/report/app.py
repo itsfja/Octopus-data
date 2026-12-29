@@ -91,6 +91,11 @@ def main() -> None:
                 params["flexible_fraction"] = st.slider(
                     "Flexible usage share", 0.0, 1.0, 0.2, 0.05
                 )
+                if st.checkbox("I have a home battery", value=False):
+                    params["has_battery"] = True
+                    params["battery_capacity_kwh"] = st.number_input(
+                        "Battery capacity (kWh)", 1.0, 100.0, 8.0, 0.5
+                    )
             elif module.name == "battery":
                 params["reserve_percent"] = st.number_input(
                     "Backup reserve (%)", 0.0, 100.0, 15.0, 1.0
