@@ -133,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync_ha_parser = subparsers.add_parser(
         "sync-ha",
-        help="Synchronise Home Assistant sensor history (Powerwall, myVAILLANT, or explicit entities) into DuckDB.",
+        help="Synchronise Home Assistant sensor history and myPyllant hourly statistics into DuckDB.",
     )
     sync_ha_parser.add_argument(
         "--from",
@@ -239,7 +239,8 @@ def _print_analysis(result: AnalysisResult) -> None:
                     "ranked",
                 ]
             ]
-        print(table.to_string(index=False))
+        na_rep = "" if result.module == "heat_pump" else "NaN"
+        print(table.to_string(index=False, na_rep=na_rep))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -396,6 +397,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"ha sync complete: {result.states} states across "
             f"{result.entities} entities"
         )
+        if result.statistic_ids:
+            message += (
+                f", {result.statistic_rows} hourly rows across "
+                f"{result.statistic_ids} Vaillant statistics"
+            )
         if result.errors:
             message += f" ({result.errors} errors — see log)"
         print(message)

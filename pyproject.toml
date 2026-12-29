@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "octopus-data"
-version = "0.8.1"
+version = "0.9.0"
 description = "Consume, store, analyse and visualise Octopus Energy electricity data"
 readme = "README.md"
 license = "MIT"
@@ -13,6 +13,7 @@ requires-python = ">=3.11"
 dependencies = [
     "python-dotenv>=1.0",
     "requests>=2.31",
+    "websockets>=15",
     "duckdb>=1.0",
     "pandas>=2.0",
     "streamlit>=1.49",

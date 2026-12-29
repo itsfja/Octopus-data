@@ -9,7 +9,8 @@ from octopus_data.config import Settings
 from octopus_data.sources.home_assistant import HAApiError
 from octopus_data.storage.database import Database
 from octopus_data.sync import SyncError
-from octopus_data.sync_ha import run_sync_ha, sync_ha
+from octopus_data.sync_ha import _vaillant_selection, run_sync_ha, sync_ha
+from octopus_data.sync_vaillant import VaillantStatisticsResult
 
 NOW = datetime(2026, 1, 8, tzinfo=timezone.utc)
 
@@ -34,6 +35,27 @@ class StubHAClient:
         if entity_id in self.failing:
             raise HAApiError("401 unauthorized")
         return self.history.get(entity_id, [])
+
+
+class StubWebSocketClient:
+    def __init__(self, *args, **kwargs) -> None:
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        pass
+
+
+def stub_statistics_sync(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "octopus_data.sync_ha.HomeAssistantWebSocketClient", StubWebSocketClient
+    )
+    monkeypatch.setattr(
+        "octopus_data.sync_ha.sync_vaillant_statistics",
+        lambda *args, **kwargs: VaillantStatisticsResult(),
+    )
 
 
 @pytest.fixture
@@ -182,6 +204,11 @@ def test_failed_backfill_preserves_existing_history(db: Database) -> None:
     assert db.query("SELECT state, unit FROM ha_states") == [("1", "Wh")]
 
 
+def test_conflicting_vaillant_prefixes_are_rejected() -> None:
+    with pytest.raises(SyncError, match="one myVAILLANT prefix"):
+        _vaillant_selection(["vaillant:number38", "all:number39"])
+
+
 def test_run_sync_ha_requires_config() -> None:
     settings = Settings(
         octopus_api_key=None,
@@ -211,6 +238,7 @@ def test_run_sync_ha_resolves_vaillant_group(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         "octopus_data.sync_ha.HomeAssistantClient", lambda url, token: client
     )
+    stub_statistics_sync(monkeypatch)
     settings = Settings(
         octopus_api_key=None,
         octopus_account_number=None,
