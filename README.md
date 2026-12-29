@@ -256,6 +256,9 @@ What is inside:
   history download (`import-tesla`) — pick the source in the tab. Also shows
   daily energy totals, round-trip efficiency and outages when Tesla energy
   data is imported. Set your backup reserve to see time spent below it.
+- **Heat pump (myVAILLANT)** — measured heating/hot-water electricity, heat
+  output, COP, daily costs and tariff-band alignment from your existing
+  myVAILLANT Home Assistant sensors. No eBUS adapter is required.
 - **Data** — recent raw readings and the sync-run history.
 
 Use the **sidebar slider** to change the analysis window (7–365 days).
@@ -268,6 +271,7 @@ The same analyses can run without the dashboard:
 octopus analyse --list
 octopus analyse tariff_compare
 octopus analyse tariffs
+octopus analyse heat_pump --days 30
 octopus analyse solar_sizing --set system_size_kwp=6 --set install_cost_gbp=9000
 octopus analyse load_shift --days 90 --set flexible_fraction=0.3
 octopus analyse load_shift --set has_battery=true --set battery_capacity_kwh=8
@@ -388,6 +392,55 @@ octopus analyse battery --set reserve_percent=15
   backup-reserve input.
 - You can revoke the token anytime from the same HA Security page.
 
+## Optional: Vaillant heat pump data via myVAILLANT
+
+If you already use the **myPyllant** Home Assistant integration, no additional
+Vaillant account, API key or eBUS adapter is needed. The `vaillant` group finds
+the aroTHERM energy counters, temperatures and operating-state sensors by their
+entity-name suffixes.
+
+**Sync Powerwall and heat-pump history together:**
+
+```powershell
+octopus sync-ha --entities powerwall,vaillant --days 30
+octopus analyse heat_pump --days 30
+```
+
+**Or sync only the heat pump:**
+
+```powershell
+octopus sync-ha --entities vaillant --days 30
+```
+
+If you have more than one myVAILLANT system, add the entity prefix to avoid
+ambiguous matches:
+
+```powershell
+octopus sync-ha --entities vaillant:number38 --days 30
+octopus analyse heat_pump --days 30 --set prefix=number38
+```
+
+- `powerwall` means the standard Powerwall entities, `vaillant` means discovered
+  myVAILLANT entities, and `all` selects both. Explicit entity IDs still work.
+  The default remains Powerwall-only, so existing setups are unchanged.
+- For regular collection, set `HA_ENTITIES=powerwall,vaillant` in `.env`, or keep
+  passing `--entities` to `sync-ha`. History deeper than HA Recorder retention
+  is unavailable; regular incremental syncs build the local history over time.
+- The analysis converts cumulative Wh/kWh counters into interval energy and
+  audits counter resets. **Measured COP is heat output divided by electricity
+  input**, not an average of the reported efficiency sensor.
+- Daily tables separate heating and hot water. Optional outdoor/flow temperature
+  tables show COP by temperature band, and the profile table shows the half-hour
+  operating pattern.
+- Cost estimates use your current tariff's historical unit rates. **Standing
+  charges are excluded.** Prices are assigned at interval-ending timestamps;
+  gaps over 90 minutes are excluded from price matching but remain in energy
+  totals. Check the `coverage` table before drawing conclusions. Adjust the gap
+  with `--set max_pricing_gap_minutes=120` if appropriate.
+- myVAILLANT energy/efficiency sensors update **hourly**, so this does not
+  provide exact half-hourly heat-pump measurements. The dashboard gains a
+  **Heat pump (myVAILLANT)** tab with daily, price-band and coverage tables.
+
 ## Optional: Tesla history CSV import (backfill)
 
 If you downloaded your Powerwall history with **powerwall-history** (or a
@@ -426,7 +479,7 @@ Whenever you want fresh data and an updated dashboard:
 ```powershell
 .venv\Scripts\Activate.ps1   # macOS/Linux: source .venv/bin/activate
 octopus sync
-octopus sync-ha              # optional: only if you set up Home Assistant
+octopus sync-ha              # optional: Powerwall; use --entities powerwall,vaillant for both
 octopus report
 ```
 
@@ -455,6 +508,7 @@ re-run the `pip install` line.)
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
 | `tariff_compare` says tariffs were excluded from ranking | They have incomplete price data, so their apparent costs would be misleading — this is expected for old tariffs. Backfill earlier with `--from` if you want them included, or track current alternatives with `--extra-tariff`. |
 | `analyse tariffs` says no refreshed catalogue or current rates are incomplete | Run `octopus sync` and then `octopus refresh-tariffs`. Check `data\logs\tariff-refresh.log` for individual product errors; incomplete products are excluded rather than ranked with misleading costs. |
+| `heat_pump` says core myVAILLANT history is missing or entities are ambiguous | Check the myPyllant integration, then run `octopus sync-ha --entities vaillant --days 30`. For multiple systems, use a prefix such as `--entities vaillant:number38` and `--set prefix=number38`. At least two readings are needed for the heating electricity and heat-output counters. |
 | The quarterly task did not run | Open Task Scheduler and check the task history. The task runs only when your Windows user is logged in; check the PC was on and see `data\logs\tariff-refresh.log`. Re-run the installer to recreate it. |
 | Tariff comparison recommends an old tariff that looks suspiciously cheap | Fixed in **0.4.4**: only switchable alternatives with complete rate data are ranked; historical and partial-data tariffs are excluded. Update: `git pull`, `pip install -e ".[dev]"`, then re-run the analysis. |
 | DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |

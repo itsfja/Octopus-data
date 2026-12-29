@@ -183,6 +183,7 @@ def test_analyse_list(clean_env: None, capsys: pytest.CaptureFixture[str]) -> No
     out = capsys.readouterr().out
     assert "tariff_compare" in out
     assert "tariffs: Current tariff snapshot" in out
+    assert "heat_pump: Heat pump (myVAILLANT)" in out
     assert "solar_sizing" in out
     assert "load_shift" in out
 
@@ -209,6 +210,22 @@ def test_analyse_tariff_compare(
     out = capsys.readouterr().out
     assert "Tariff comparison" in out
     assert helpers.TARIFF_B in out
+
+
+def test_analyse_heat_pump(
+    clean_env: None, tmp_path, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = tmp_path / "analysis.duckdb"
+    db = helpers.make_analysis_db(db_path)
+    helpers.add_vaillant_states(db)
+    db.close()
+    monkeypatch.setenv("OCTOPUS_DB_PATH", str(db_path))
+
+    assert main(["analyse", "heat_pump", "--days", "2"]) == 0
+
+    out = capsys.readouterr().out
+    assert "Heat pump (myVAILLANT)" in out
+    assert "Measured combined COP: 3.42" in out
 
 
 def test_analyse_tariffs(
@@ -396,6 +413,24 @@ def test_sync_ha_passes_arguments(clean_env: None, monkeypatch) -> None:
     assert captured["days"] == 3
     assert captured["overlap_minutes"] == 30
     assert captured["backfill_from"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_sync_ha_accepts_named_groups(clean_env: None, monkeypatch) -> None:
+    monkeypatch.setenv("HA_URL", "http://ha.local:8123")
+    monkeypatch.setenv("HA_TOKEN", "tok")
+    captured = {}
+
+    def fake_run_sync_ha(settings, **kwargs):
+        captured.update(kwargs)
+        return SyncHAResult()
+
+    monkeypatch.setattr(cli_module, "run_sync_ha", fake_run_sync_ha)
+
+    assert (
+        main(["sync-ha", "--entities", "powerwall,vaillant:number38"]) == 0
+    )
+
+    assert captured["entities"] == ["powerwall", "vaillant:number38"]
 
 
 def test_diagnose_requires_credentials(

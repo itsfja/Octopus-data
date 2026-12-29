@@ -15,6 +15,7 @@ def db(tmp_path):
     database = helpers.make_analysis_db(tmp_path / "analysis.duckdb")
     helpers.add_powerwall_states(database)
     helpers.add_tesla_energy(database)
+    helpers.add_vaillant_states(database)
     yield database
     database.close()
 

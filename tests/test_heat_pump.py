@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+import helpers
+from octopus_data.analysis import AnalysisError, registry
+from octopus_data.sources.vaillant import VAILLANT_ROLE_SUFFIXES
+from octopus_data.storage.database import Database
+
+
+@pytest.fixture
+def db(tmp_path):
+    database = helpers.make_analysis_db(tmp_path / "heat-pump.duckdb")
+    helpers.add_vaillant_states(database, days=2)
+    yield database
+    database.close()
+
+
+def run_analysis(db: Database, **params):
+    return registry.run("heat_pump", db, params)
+
+
+def expected_cost(hours=range(1, 49), electricity_kwh=1.2) -> float:
+    total = 0.0
+    for hour in hours:
+        ts = helpers.START + timedelta(hours=hour)
+        slot = ts.hour * 2 + ts.minute // 30
+        total += electricity_kwh * helpers.price_a_for(slot) / 100
+    return total
+
+
+def test_energy_and_cop_match_independent_calculation(db: Database) -> None:
+    result = run_analysis(db, days=2)
+    daily = result.tables["daily"]
+
+    assert daily["heating_electricity_kwh"].sum() == pytest.approx(48.0)
+    assert daily["dhw_electricity_kwh"].sum() == pytest.approx(9.6)
+    assert daily["heating_output_kwh"].sum() == pytest.approx(168.0)
+    assert daily["dhw_output_kwh"].sum() == pytest.approx(28.8)
+    assert daily["total_electricity_kwh"].sum() == pytest.approx(57.6)
+    assert daily["total_output_kwh"].sum() == pytest.approx(196.8)
+    assert "Measured combined COP: 3.42" in result.summary
+    assert "Heating COP: 3.50" in result.summary
+    assert "Hot-water COP: 3.00" in result.summary
+
+
+def test_cost_matches_independent_tariff_calculation(db: Database) -> None:
+    result = run_analysis(db, days=2)
+    daily = result.tables["daily"]
+    bands = result.tables["price_bands"]
+    expected = expected_cost()
+
+    assert daily["total_cost_gbp"].sum() == pytest.approx(expected)
+    assert bands["cost_gbp"].sum() == pytest.approx(expected)
+    assert bands["electricity_kwh"].sum() == pytest.approx(57.6)
+    assert "standing charges excluded" in result.summary
+    assert "100% of electricity price-matched" in result.summary
+
+
+def test_profile_and_coverage_tables(db: Database) -> None:
+    result = run_analysis(db, days=2)
+    profile = result.tables["profile"]
+    coverage = result.tables["coverage"].set_index("role")
+
+    assert len(profile) == 48
+    assert profile["heating_electricity_kwh"].sum() == pytest.approx(48.0)
+    assert profile["slot"].tolist() == list(range(48))
+    assert coverage.loc["heating_electricity", "price_coverage_pct"] == pytest.approx(100.0)
+    assert coverage.loc["dhw_electricity", "price_coverage_pct"] == pytest.approx(100.0)
+    assert coverage.loc["heating_electricity", "resets"] == 0
+    assert coverage.loc["heating_electricity", "long_gaps"] == 0
+
+
+def test_temperature_cop_tables_use_measured_output(db: Database) -> None:
+    result = run_analysis(db, days=2)
+
+    for table_name in ("cop_outdoor", "cop_flow"):
+        table = result.tables[table_name]
+        assert not table.empty
+        assert table["cop"].dropna().eq(3.5).all()
+        assert table["electricity_kwh"].sum() == pytest.approx(48.0)
+        assert table["output_kwh"].sum() == pytest.approx(168.0)
+
+
+def add_counter(
+    db: Database,
+    role: str,
+    readings: list[tuple[int, float]],
+) -> None:
+    rows = []
+    for hour, kwh in readings:
+        value = kwh * 1000
+        rows.append(
+            {
+                "entity_id": f"sensor.number38{VAILLANT_ROLE_SUFFIXES[role]}",
+                "last_updated": helpers.START + timedelta(hours=hour),
+                "state": str(value),
+                "numeric_state": value,
+                "unit": "Wh",
+            }
+        )
+    db.upsert_ha_states(rows)
+
+
+def test_counter_reset_and_long_gap_are_audited(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "reset.duckdb")
+    hours = [0, 1, 2, 3, 6]
+    electricity = [0.0, 1.0, 2.0, 0.5, 1.5]
+    add_counter(db, "heating_electricity", list(zip(hours, electricity)))
+    add_counter(
+        db,
+        "heating_output",
+        [(hour, value * 3.5) for hour, value in zip(hours, electricity)],
+    )
+
+    result = run_analysis(db, days=2)
+    daily = result.tables["daily"]
+    coverage = result.tables["coverage"].set_index("role")
+    row = coverage.loc["heating_electricity"]
+
+    assert daily["heating_electricity_kwh"].sum() == pytest.approx(3.5)
+    assert daily["heating_output_kwh"].sum() == pytest.approx(12.25)
+    assert daily["combined_cop"].iloc[-1] == pytest.approx(3.5)
+    assert row["resets"] == 1
+    assert row["long_gaps"] == 1
+    assert row["priced_kwh"] == pytest.approx(2.5)
+    assert row["price_coverage_pct"] == pytest.approx(2.5 / 3.5 * 100)
+    expected = sum(
+        value * helpers.price_a_for((helpers.START + timedelta(hours=hour)).hour * 2) / 100
+        for hour, value in ((1, 1.0), (2, 1.0), (3, 0.5))
+    )
+    assert daily["total_cost_gbp"].sum() == pytest.approx(expected)
+    assert any(
+        "2 resets, 2 long gaps" in point.title
+        for point in result.points_of_interest
+    )
+    db.close()
+
+
+def test_days_parameter_limits_history(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "window.duckdb")
+    helpers.add_vaillant_states(db, days=3)
+
+    result = run_analysis(db, days=2)
+
+    assert result.tables["daily"]["heating_electricity_kwh"].sum() == pytest.approx(48.0)
+    db.close()
+
+
+def test_missing_core_history_raises_helpful_error(tmp_path) -> None:
+    db = helpers.make_analysis_db(tmp_path / "missing.duckdb")
+
+    with pytest.raises(AnalysisError, match="sync-ha"):
+        run_analysis(db)
+
+    db.close()
+
+
+def test_invalid_parameters_raise(db: Database) -> None:
+    with pytest.raises(AnalysisError, match="days"):
+        run_analysis(db, days=0)
+    with pytest.raises(AnalysisError, match="max_pricing_gap_minutes"):
+        run_analysis(db, max_pricing_gap_minutes=0)

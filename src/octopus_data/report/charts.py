@@ -190,6 +190,43 @@ def battery_energy_figure(df: pd.DataFrame) -> go.Figure:
     return _style(fig, "Daily energy: battery charge/discharge, solar, grid, home")
 
 
+def heat_pump_daily_figure(df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    fig.add_bar(x=df["day"], y=df["total_electricity_kwh"], name="Electricity")
+    fig.add_bar(x=df["day"], y=df["total_output_kwh"], name="Heat output")
+    fig.add_trace(
+        go.Scatter(
+            x=df["day"],
+            y=df["combined_cop"],
+            name="Combined COP",
+            yaxis="y2",
+            line=dict(color="#de2d26"),
+        )
+    )
+    fig.update_layout(
+        barmode="group",
+        yaxis=dict(title="kWh"),
+        yaxis2=dict(title="COP", overlaying="y", side="right"),
+    )
+    return _style(fig, "Daily heat-pump electricity, heat output and COP")
+
+
+def heat_pump_bands_figure(df: pd.DataFrame) -> go.Figure:
+    fig = px.bar(
+        df,
+        x="price_band",
+        y="electricity_kwh",
+        text_auto=".1f",
+        hover_data=["cost_gbp", "energy_share_pct", "samples"],
+        labels={
+            "price_band": "Tariff price band",
+            "electricity_kwh": "Electricity (kWh)",
+        },
+    )
+    fig.update_traces(marker_color="#1f77b4")
+    return _style(fig, "Heat-pump electricity by tariff price band")
+
+
 CHART_BUILDERS: dict[tuple[str, str], FigureBuilder] = {
     ("battery", "daily"): battery_daily_figure,
     ("battery", "profile"): battery_profile_figure,
@@ -201,4 +238,6 @@ CHART_BUILDERS: dict[tuple[str, str], FigureBuilder] = {
     ("solar_sizing", "profile"): solar_profile_figure,
     ("load_shift", "profile"): load_shift_profile_figure,
     ("load_shift", "bands"): load_shift_bands_figure,
+    ("heat_pump", "daily"): heat_pump_daily_figure,
+    ("heat_pump", "price_bands"): heat_pump_bands_figure,
 }

@@ -133,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sync_ha_parser = subparsers.add_parser(
         "sync-ha",
-        help="Synchronise Home Assistant sensor history (e.g. Powerwall) into DuckDB.",
+        help="Synchronise Home Assistant sensor history (Powerwall, myVAILLANT, or explicit entities) into DuckDB.",
     )
     sync_ha_parser.add_argument(
         "--from",
@@ -154,7 +154,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_ha_parser.add_argument(
         "--entities",
-        help="Comma-separated entity IDs (default: standard Powerwall sensors, or HA_ENTITIES).",
+        help=(
+            "Comma-separated entity IDs or groups: powerwall, vaillant[:PREFIX], "
+            "all[:PREFIX] (default: Powerwall sensors, or HA_ENTITIES)."
+        ),
     )
 
     diagnose_parser = subparsers.add_parser(
