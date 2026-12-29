@@ -267,12 +267,77 @@ The same analyses can run without the dashboard:
 ```powershell
 octopus analyse --list
 octopus analyse tariff_compare
+octopus analyse tariffs
 octopus analyse solar_sizing --set system_size_kwp=6 --set install_cost_gbp=9000
 octopus analyse load_shift --days 90 --set flexible_fraction=0.3
 octopus analyse load_shift --set has_battery=true --set battery_capacity_kwh=8
 ```
 
 Each prints a summary, points of interest and the underlying tables.
+
+## Optional: quarterly tariff refresh automation
+
+`refresh-tariffs` downloads the current public Octopus catalogue for your region,
+including single-rate, Economy 7 and EV day/night rates. It filters to import
+tariffs paid by Direct Debit, applies the latest rates to your actual recent
+usage, and saves an annualised comparison as a timestamped CSV. Your current
+tariff is included even if it is no longer offered to new customers.
+
+```powershell
+octopus sync                     # refresh usage first
+octopus refresh-tariffs          # default: trailing 365 days
+octopus refresh-tariffs --days 180 --output exports\tariffs.csv
+octopus analyse tariffs          # reprint the latest snapshot without downloading
+```
+
+By default, snapshots go to `data\tariff-refreshes\`. The CSV includes the rate
+basis, coverage, availability, standing charges and annualised costs. Incomplete
+rates, unavailable products and special bundle prices are not ranked. Agile and
+Tracker use an average of up to 28 recent days rather than one unusual day, and
+are ranked only against tariffs on the same basis.
+
+This is a **current-rate snapshot, not a forecast**. Variable prices can change,
+and a cheaper result does not mean you are eligible or that your battery schedule
+matches the cheap hours. Check the product description, exit fees and eligibility
+before switching. Competitor tariffs that are quote-only are **not** refreshed
+automatically.
+
+### Windows Task Scheduler (quarterly)
+
+From the project folder, run:
+
+```powershell
+powershell -NoProfile -File .\scripts\Install-QuarterlyTariffRefresh.ps1
+```
+
+The installer registers a task for **09:00 on 1 January, 1 April, 1 July and
+1 October**, then runs an initial sync and refresh so you can check it works.
+The scheduled task runs `octopus sync` followed by `octopus refresh-tariffs`.
+It runs as your Windows user when you are logged in; leave the PC switched on.
+Logs append to `data\logs\tariff-refresh.log` and CSVs remain in
+`data\tariff-refreshes\`.
+
+Optional choices:
+
+```powershell
+# Choose a different time, and register without running immediately
+powershell -NoProfile -File .\scripts\Install-QuarterlyTariffRefresh.ps1 -Time "18:30" -SkipInitialRun
+
+# Preview without changing anything
+powershell -NoProfile -File .\scripts\Install-QuarterlyTariffRefresh.ps1 -WhatIf
+
+# Inspect or remove the task later
+Get-ScheduledTask -TaskName "OctopusData Quarterly Tariff Refresh"
+Unregister-ScheduledTask -TaskName "OctopusData Quarterly Tariff Refresh" -Confirm:$false
+```
+
+### macOS/Linux cron (quarterly)
+
+Create `data/logs`, then add this to `crontab -e`, replacing the project path:
+
+```cron
+0 9 1 1,4,7 * cd /path/to/Octopus-data && .venv/bin/octopus sync && .venv/bin/octopus refresh-tariffs --days 365 >> data/logs/tariff-refresh.log 2>&1
+```
 
 ---
 
@@ -389,6 +454,8 @@ re-run the `pip install` line.)
 | Dashboard says "No database found yet" | Run `octopus sync` first, and check `octopus info` points at the database you expect. |
 | Dashboard shows little or no data | Your sync window may be too small — try `octopus sync --from 2025-01-01` and widen the sidebar slider. |
 | `tariff_compare` says tariffs were excluded from ranking | They have incomplete price data, so their apparent costs would be misleading — this is expected for old tariffs. Backfill earlier with `--from` if you want them included, or track current alternatives with `--extra-tariff`. |
+| `analyse tariffs` says no refreshed catalogue or current rates are incomplete | Run `octopus sync` and then `octopus refresh-tariffs`. Check `data\logs\tariff-refresh.log` for individual product errors; incomplete products are excluded rather than ranked with misleading costs. |
+| The quarterly task did not run | Open Task Scheduler and check the task history. The task runs only when your Windows user is logged in; check the PC was on and see `data\logs\tariff-refresh.log`. Re-run the installer to recreate it. |
 | Tariff comparison recommends an old tariff that looks suspiciously cheap | Fixed in **0.4.4**: only switchable alternatives with complete rate data are ranked; historical and partial-data tariffs are excluded. Update: `git pull`, `pip install -e ".[dev]"`, then re-run the analysis. |
 | DuckDB "lock" / IO error | Another program (another terminal, a database browser) has the database open. Close it and retry. |
 | PowerShell: "running scripts is disabled" | Use Command Prompt and `.venv\Scripts\activate.bat` instead (step 3). |
@@ -414,7 +481,11 @@ src/octopus_data/
 ├── analysis/   # Independent analysis modules + registry
 ├── report/     # Streamlit dashboard + Plotly chart builders
 ├── sync.py     # Incremental synchronisation service
+├── tariff_refresh.py  # Public rate-card refresh + CSV snapshots
 └── cli.py      # The `octopus` command
+scripts/
+├── Install-QuarterlyTariffRefresh.ps1  # Windows quarterly task setup
+└── Start-TariffRefresh.ps1             # Scheduled sync + refresh + logging
 ```
 
 ## License

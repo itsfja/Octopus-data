@@ -15,6 +15,7 @@ from octopus_data.config import Settings
 from octopus_data.sources.octopus_api import (
     MeterAgreement,
     OctopusClient,
+    direct_debit_rate_rows,
     extract_meter_agreements,
     parse_dt,
 )
@@ -287,7 +288,10 @@ def _sync_rates(
     rows = []
     high_water: datetime | None = None
     skipped = 0
-    for item in fetch(product_code, tariff_code, period_from=period_from):
+    items = direct_debit_rate_rows(
+        list(fetch(product_code, tariff_code, period_from=period_from))
+    )
+    for item in items:
         valid_from = parse_dt(item.get("valid_from"))
         if valid_from is None:
             skipped += 1
@@ -312,6 +316,7 @@ def _sync_rates(
             rate_type,
             skipped,
         )
+    high_water = max((row["valid_from"] for row in rows), default=None)
     count = db.upsert_rates(rows)
     db.set_high_water(sync_key, high_water or now)
     logger.info(
