@@ -10,6 +10,7 @@ from octopus_data import __version__
 from octopus_data.cli import main
 from octopus_data.sources.octopus_api import OctopusApiError
 from octopus_data.sync import SyncResult
+from octopus_data.sync_ha import SyncHAResult
 
 ENV_VARS = (
     "OCTOPUS_API_KEY",
@@ -17,6 +18,9 @@ ENV_VARS = (
     "OCTOPUS_DATA_DIR",
     "OCTOPUS_DB_PATH",
     "LOG_LEVEL",
+    "HA_URL",
+    "HA_TOKEN",
+    "HA_ENTITIES",
 )
 
 
@@ -227,6 +231,64 @@ def test_sync_reports_errors(
     out = capsys.readouterr().out
     assert "sync complete: 1 meter agreements, 2 readings, 3 rates" in out
     assert "2 errors" in out
+
+
+def test_sync_ha_requires_config(
+    clean_env: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["sync-ha"]) == 2
+
+    assert "HA_URL" in capsys.readouterr().err
+
+
+def test_sync_ha_success(
+    clean_env: None, monkeypatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HA_URL", "http://ha.local:8123")
+    monkeypatch.setenv("HA_TOKEN", "tok")
+    monkeypatch.setattr(
+        cli_module,
+        "run_sync_ha",
+        lambda settings, **kwargs: SyncHAResult(states=10, entities=2),
+    )
+
+    assert main(["sync-ha"]) == 0
+
+    assert "ha sync complete: 10 states across 2 entities" in capsys.readouterr().out
+
+
+def test_sync_ha_passes_arguments(clean_env: None, monkeypatch) -> None:
+    monkeypatch.setenv("HA_URL", "http://ha.local:8123")
+    monkeypatch.setenv("HA_TOKEN", "tok")
+    captured = {}
+
+    def fake_run_sync_ha(settings, **kwargs):
+        captured.update(kwargs)
+        return SyncHAResult()
+
+    monkeypatch.setattr(cli_module, "run_sync_ha", fake_run_sync_ha)
+
+    assert (
+        main(
+            [
+                "sync-ha",
+                "--days",
+                "3",
+                "--from",
+                "2026-01-01",
+                "--overlap-minutes",
+                "30",
+                "--entities",
+                "sensor.a, sensor.b",
+            ]
+        )
+        == 0
+    )
+
+    assert captured["entities"] == ["sensor.a", "sensor.b"]
+    assert captured["days"] == 3
+    assert captured["overlap_minutes"] == 30
+    assert captured["backfill_from"] == datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
 def test_diagnose_requires_credentials(

@@ -27,6 +27,12 @@ from octopus_data.sync import (
     SyncError,
     run_sync,
 )
+from octopus_data.sync_ha import (
+    DEFAULT_HA_DAYS,
+    DEFAULT_HA_OVERLAP_MINUTES,
+    SyncHAResult,
+    run_sync_ha,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -97,6 +103,32 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="KEY=VALUE",
         help="Module-specific parameter, e.g. --set system_size_kwp=6 (repeatable).",
+    )
+
+    sync_ha_parser = subparsers.add_parser(
+        "sync-ha",
+        help="Synchronise Home Assistant sensor history (e.g. Powerwall) into DuckDB.",
+    )
+    sync_ha_parser.add_argument(
+        "--from",
+        dest="backfill_from",
+        help="ISO date/datetime to backfill from (default: incremental from last sync).",
+    )
+    sync_ha_parser.add_argument(
+        "--days",
+        type=int,
+        default=DEFAULT_HA_DAYS,
+        help=f"Days of HA history to fetch on first sync (default: {DEFAULT_HA_DAYS}).",
+    )
+    sync_ha_parser.add_argument(
+        "--overlap-minutes",
+        type=int,
+        default=DEFAULT_HA_OVERLAP_MINUTES,
+        help=f"Re-fetch window before the high-water mark (default: {DEFAULT_HA_OVERLAP_MINUTES}).",
+    )
+    sync_ha_parser.add_argument(
+        "--entities",
+        help="Comma-separated entity IDs (default: standard Powerwall sensors, or HA_ENTITIES).",
     )
 
     diagnose_parser = subparsers.add_parser(
@@ -241,6 +273,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         for name, table in result.tables.items():
             print(f"\n-- {name} --")
             print(table.to_string(index=False))
+        return 0
+
+    if args.command == "sync-ha":
+        backfill_from = (
+            _parse_cli_datetime(args.backfill_from) if args.backfill_from else None
+        )
+        entities = (
+            [e.strip() for e in args.entities.split(",") if e.strip()]
+            if args.entities
+            else None
+        )
+        try:
+            result = run_sync_ha(
+                settings,
+                entities=entities,
+                backfill_from=backfill_from,
+                days=args.days,
+                overlap_minutes=args.overlap_minutes,
+            )
+        except SyncError as exc:
+            print(f"sync-ha failed: {exc}", file=sys.stderr)
+            return 2
+        message = (
+            f"ha sync complete: {result.states} states across "
+            f"{result.entities} entities"
+        )
+        if result.errors:
+            message += f" ({result.errors} errors — see log)"
+        print(message)
         return 0
 
     if args.command == "diagnose":

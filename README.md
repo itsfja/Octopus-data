@@ -160,6 +160,9 @@ OCTOPUS_DATA_DIR=R:\OctopusData
 | `OCTOPUS_DATA_DIR` | Folder where the database and data live | `R:\OctopusData` |
 | `OCTOPUS_DB_PATH` | Optional: exact database file path. Defaults to `<data dir>\octopus.duckdb` | `R:\OctopusData\octopus.duckdb` |
 | `LOG_LEVEL` | Optional: `INFO` (default) or `DEBUG` for more detail | `INFO` |
+| `HA_URL` | Optional: Home Assistant address, for battery data (see below) | `http://192.168.1.50:8123` |
+| `HA_TOKEN` | Optional: HA long-lived access token. Keep secret | `eyJ...` |
+| `HA_ENTITIES` | Optional: comma-separated HA entity IDs to sync. Defaults to standard Powerwall sensors | `sensor.powerwall_percentage_charged,...` |
 
 Notes:
 
@@ -243,6 +246,9 @@ What is inside:
   cost; see self-consumption, export income and payback update live.
 - **Load shifting opportunities** — your usage vs prices by half-hour, spend by
   price band, and estimated savings from shifting flexible usage.
+- **Battery (Powerwall)** — *measured* state of charge by day, half-hour slot
+  and tariff price band, from your Home Assistant history (needs `sync-ha`,
+  see below). Set your backup reserve to see time spent below it.
 - **Data** — recent raw readings and the sync-run history.
 
 Use the **sidebar slider** to change the analysis window (7–365 days).
@@ -262,6 +268,53 @@ Each prints a summary, points of interest and the underlying tables.
 
 ---
 
+## Optional: Powerwall battery data via Home Assistant
+
+If you have a Tesla Powerwall already integrated with Home Assistant, you can
+pull its **measured** history into the same database — real state of charge vs
+your tariff's price bands, instead of estimates.
+
+**Setup (once):**
+
+1. In Home Assistant, click your **username** (bottom left) → **Security** →
+   **Long-lived access tokens** → **Create token**. Name it `octopus-data` and
+   copy the token immediately (it's shown only once).
+2. Add to your `.env` (keep it secret; `.env` is never uploaded):
+
+   ```ini
+   HA_URL=http://192.168.1.50:8123
+   HA_TOKEN=eyJ...your_token_here
+   ```
+
+3. Test from this PC (replace address and token):
+
+   ```powershell
+   curl.exe -H "Authorization: Bearer YOUR_TOKEN" http://192.168.1.50:8123/api/states/sensor.powerwall_percentage_charged
+   ```
+
+   **You should see:** JSON with a `state` like `50.93`. `401` means the token
+   is wrong; a timeout means the PC can't reach HA (check they're on the same
+   network).
+
+**Sync and analyse:**
+
+```powershell
+octopus sync-ha                  # first run: last 7 days of HA history
+octopus sync-ha --from 2026-12-01 --days 30
+octopus analyse battery --set reserve_percent=15
+```
+
+- Default entities are the standard Powerwall sensors (SoC, battery/solar/grid/
+  load power, backup reserve). Override with `--entities sensor.a,sensor.b` or
+  `HA_ENTITIES` in `.env`.
+- Later runs are incremental; run `sync-ha` regularly (add it to your routine
+  below) because **HA only retains about 10 days of history by default** — the
+  database keeps everything it has collected, so history builds from your first
+  sync onwards.
+- The dashboard gains a **Battery (Powerwall)** tab automatically, with a
+  backup-reserve input.
+- You can revoke the token anytime from the same HA Security page.
+
 ## Your regular routine
 
 Whenever you want fresh data and an updated dashboard:
@@ -269,6 +322,7 @@ Whenever you want fresh data and an updated dashboard:
 ```powershell
 .venv\Scripts\Activate.ps1   # macOS/Linux: source .venv/bin/activate
 octopus sync
+octopus sync-ha              # optional: only if you set up Home Assistant
 octopus report
 ```
 

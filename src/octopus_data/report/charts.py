@@ -137,7 +137,52 @@ def load_shift_bands_figure(df: pd.DataFrame) -> go.Figure:
     return _style(fig, "Share of spend by price band")
 
 
+def battery_daily_figure(df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=df["day"], y=df["max_soe"], name="Max SoC %"))
+    fig.add_trace(go.Scatter(x=df["day"], y=df["avg_soe"], name="Avg SoC %"))
+    fig.add_trace(go.Scatter(x=df["day"], y=df["min_soe"], name="Min SoC %"))
+    fig.update_layout(yaxis=dict(title="SoC %", range=[0, 100]), xaxis_title="Day")
+    return _style(fig, "Daily battery state of charge")
+
+
+def battery_profile_figure(df: pd.DataFrame) -> go.Figure:
+    labels = [slot_label(slot) for slot in df["slot"]]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=labels, y=df["avg_soe"], name="Avg SoC %"))
+    fig.add_trace(
+        go.Scatter(
+            x=labels, y=df["min_soe"], name="Min SoC %", line=dict(dash="dash")
+        )
+    )
+    fig.update_layout(
+        yaxis=dict(title="SoC %", range=[0, 100]), xaxis_title="Half-hour slot"
+    )
+    return _style(fig, "Average day: battery state of charge")
+
+
+def battery_bands_figure(df: pd.DataFrame) -> go.Figure:
+    df = df.copy()
+    df["price_band"] = df.apply(
+        lambda row: f"{row['min_price_p']:.1f}–{row['max_price_p']:.1f} p", axis=1
+    )
+    fig = px.bar(
+        df,
+        x="price_band",
+        y="avg_soe",
+        text_auto=".0f",
+        hover_data=["min_soe", "samples"],
+        labels={"price_band": "Price band", "avg_soe": "Avg SoC %"},
+    )
+    fig.update_yaxes(range=[0, 100])
+    fig.update_traces(marker_color="#2ca02c")
+    return _style(fig, "Average SoC by tariff price band")
+
+
 CHART_BUILDERS: dict[tuple[str, str], FigureBuilder] = {
+    ("battery", "daily"): battery_daily_figure,
+    ("battery", "profile"): battery_profile_figure,
+    ("battery", "bands"): battery_bands_figure,
     ("tariff_compare", "comparison"): tariff_comparison_figure,
     ("tariff_compare", "daily_actual"): daily_cost_figure,
     ("solar_sizing", "monthly"): solar_monthly_figure,

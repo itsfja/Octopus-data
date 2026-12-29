@@ -19,6 +19,9 @@ class Settings:
     data_dir: Path
     db_path: Path
     log_level: str
+    ha_url: str | None
+    ha_token: str | None
+    ha_entities: tuple[str, ...]
 
 
 def load_settings(env_file: str | Path | None = ".env") -> Settings:
@@ -31,6 +34,11 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
     )
     api_key = os.environ.get("OCTOPUS_API_KEY") or None
     account_number = os.environ.get("OCTOPUS_ACCOUNT_NUMBER") or None
+    ha_entities = tuple(
+        entity.strip()
+        for entity in os.environ.get("HA_ENTITIES", "").split(",")
+        if entity.strip()
+    )
 
     return Settings(
         octopus_api_key=api_key,
@@ -38,4 +46,7 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
         data_dir=data_dir,
         db_path=db_path,
         log_level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        ha_url=os.environ.get("HA_URL") or None,
+        ha_token=os.environ.get("HA_TOKEN") or None,
+        ha_entities=ha_entities,
     )

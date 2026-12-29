@@ -12,7 +12,13 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-TIMESTAMP_COLUMNS = {"valid_from", "valid_to", "interval_start", "interval_end"}
+TIMESTAMP_COLUMNS = {
+    "valid_from",
+    "valid_to",
+    "interval_start",
+    "interval_end",
+    "last_updated",
+}
 
 SCHEMA_STATEMENTS = [
     """
@@ -48,6 +54,16 @@ SCHEMA_STATEMENTS = [
         value_exc_vat DOUBLE,
         value_inc_vat DOUBLE,
         PRIMARY KEY (product_code, tariff_code, rate_type, valid_from)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ha_states (
+        entity_id VARCHAR NOT NULL,
+        last_updated TIMESTAMPTZ NOT NULL,
+        state VARCHAR,
+        numeric_state DOUBLE,
+        unit VARCHAR,
+        PRIMARY KEY (entity_id, last_updated)
     )
     """,
     """
@@ -92,6 +108,13 @@ RATE_COLUMNS = (
     "valid_to",
     "value_exc_vat",
     "value_inc_vat",
+)
+HA_STATE_COLUMNS = (
+    "entity_id",
+    "last_updated",
+    "state",
+    "numeric_state",
+    "unit",
 )
 
 
@@ -161,6 +184,9 @@ class Database:
 
     def upsert_rates(self, rows: Iterable[dict]) -> int:
         return self._upsert("rates", RATE_COLUMNS, rows)
+
+    def upsert_ha_states(self, rows: Iterable[dict]) -> int:
+        return self._upsert("ha_states", HA_STATE_COLUMNS, rows)
 
     def get_high_water(self, sync_key: str) -> datetime | None:
         rows = self.query(

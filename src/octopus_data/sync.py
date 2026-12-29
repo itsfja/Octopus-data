@@ -181,7 +181,7 @@ def _complete_agreements(
     return complete
 
 
-def _period_start(
+def period_start(
     db: Database,
     sync_key: str,
     *,
@@ -210,7 +210,7 @@ def _sync_consumption(
     default_from: datetime,
 ) -> int:
     sync_key = f"consumption:{direction}:{mpan}:{serial_number}"
-    period_from = _period_start(
+    period_from = period_start(
         db,
         sync_key,
         overlap=overlap,
@@ -272,7 +272,7 @@ def _sync_rates(
     backfill_from: datetime | None,
 ) -> int:
     sync_key = f"rates:{rate_type}:{product_code}:{tariff_code}"
-    period_from = _period_start(
+    period_from = period_start(
         db,
         sync_key,
         overlap=overlap,
