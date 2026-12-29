@@ -344,6 +344,9 @@ Expected files (all optional; missing ones are skipped):
 | `site_info.json` | installation date, reserve, mode | `tesla_site` metadata |
 
 - Mixed timezones (`+01:00` and `Z`) are normalised to UTC.
+- Folders are searched **recursively**, so point it at the top of the download
+  (e.g. `Powerwall data`) even though the CSVs live in a site-named subfolder.
+  If nothing is found you'll get a warning and a non-zero exit code.
 - Re-running the import is safe — it's idempotent, so re-import after a fresh
   download to extend history.
 - In the dashboard's **Battery** tab, choose **SoC data source → Tesla CSV
