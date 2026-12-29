@@ -1,7 +1,8 @@
 """Synchronisation service: Home Assistant sensor history -> DuckDB.
 
-Pulls history for configured entities (Powerwall sensors by default) in
-one-day chunks, storing the long-format ``ha_states`` table. Incremental runs
+Pulls history for configured entities (Powerwall sensors by default, or named
+Powerwall/myVAILLANT groups) in one-day chunks, storing the long-format
+``ha_states`` table. Incremental runs
 use a per-entity high-water mark with an overlap window; history deeper than
 HA's recorder retention is simply unavailable.
 """
@@ -15,9 +16,11 @@ from datetime import datetime, timedelta, timezone
 from octopus_data.config import Settings
 from octopus_data.sources.home_assistant import (
     DEFAULT_HA_ENTITIES,
+    HAApiError,
     HomeAssistantClient,
 )
 from octopus_data.sources.octopus_api import parse_dt
+from octopus_data.sources.vaillant import VaillantEntityError, resolve_entity_groups
 from octopus_data.storage.database import Database
 from octopus_data.sync import SyncError, period_start
 
@@ -61,6 +64,10 @@ def run_sync_ha(
         )
     entity_list = list(entities or settings.ha_entities or DEFAULT_HA_ENTITIES)
     client = HomeAssistantClient(settings.ha_url, settings.ha_token)
+    try:
+        entity_list = resolve_entity_groups(client, entity_list)
+    except (VaillantEntityError, HAApiError) as exc:
+        raise SyncError(str(exc)) from exc
     with Database(settings.db_path) as db:
         return sync_ha(
             client,

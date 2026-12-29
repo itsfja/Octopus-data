@@ -134,3 +134,62 @@ def test_run_sync_ha_requires_config() -> None:
 
     with pytest.raises(SyncError, match="HA_URL"):
         run_sync_ha(settings)
+
+
+def test_run_sync_ha_resolves_vaillant_group(tmp_path, monkeypatch) -> None:
+    heating_electricity = (
+        "sensor.number38_device_0_arotherm_plus_consumed_electrical_energy_heating"
+    )
+    heating_output = "sensor.number38_device_0_arotherm_plus_heat_generated_heating"
+    client = StubHAClient()
+    client.get_states = lambda: [
+        {"entity_id": heating_electricity},
+        {"entity_id": heating_output},
+    ]
+    monkeypatch.setattr(
+        "octopus_data.sync_ha.HomeAssistantClient", lambda url, token: client
+    )
+    settings = Settings(
+        octopus_api_key=None,
+        octopus_account_number=None,
+        data_dir=tmp_path,
+        db_path=tmp_path / "group.duckdb",
+        log_level="INFO",
+        ha_url="http://ha.local:8123",
+        ha_token="token",
+        ha_entities=(),
+    )
+
+    result = run_sync_ha(settings, entities=["vaillant"], days=1)
+
+    assert result.entities == 2
+    assert result.errors == 0
+    assert {call[0] for call in client.calls} == {
+        heating_electricity,
+        heating_output,
+    }
+
+
+def test_run_sync_ha_group_discovery_error_is_clean(tmp_path, monkeypatch) -> None:
+    client = StubHAClient()
+
+    def fail_discovery():
+        raise HAApiError("401 unauthorized")
+
+    client.get_states = fail_discovery
+    monkeypatch.setattr(
+        "octopus_data.sync_ha.HomeAssistantClient", lambda url, token: client
+    )
+    settings = Settings(
+        octopus_api_key=None,
+        octopus_account_number=None,
+        data_dir=tmp_path,
+        db_path=tmp_path / "group-error.duckdb",
+        log_level="INFO",
+        ha_url="http://ha.local:8123",
+        ha_token="token",
+        ha_entities=(),
+    )
+
+    with pytest.raises(SyncError, match="401"):
+        run_sync_ha(settings, entities=["vaillant"], days=1)

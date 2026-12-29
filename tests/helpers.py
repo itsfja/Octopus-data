@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from octopus_data.storage.database import Database
+from octopus_data.sources.vaillant import VAILLANT_ROLE_SUFFIXES
 
 MPAN = "1234567890123"
 SERIAL = "21A1234567"
@@ -202,3 +203,36 @@ def add_tariff_products(
             for product, tariff in TARIFFS
         ]
     )
+
+
+def add_vaillant_states(db: Database, days: int = 2) -> None:
+    rows = []
+    for hour in range(days * 24 + 1):
+        ts = START + timedelta(hours=hour)
+        values = {
+            "heating_electricity": (hour * 1000.0, "Wh"),
+            "dhw_electricity": (hour * 200.0, "Wh"),
+            "heating_output": (hour * 3500.0, "Wh"),
+            "dhw_output": (hour * 600.0, "Wh"),
+            "heating_environment": (hour * 2500.0, "Wh"),
+            "dhw_environment": (hour * 400.0, "Wh"),
+            "reported_efficiency": (3.5, None),
+            "outdoor_temperature": (5.0 + hour % 15, "°C"),
+            "flow_temperature": (30.0 + hour % 10, "°C"),
+            "flow_setpoint": (35.0, "°C"),
+            "energy_state": (None, None),
+            "circuit_state": (None, None),
+            "dhw_temperature": (45.0, "°C"),
+            "dhw_setpoint": (55.0, "°C"),
+        }
+        for role, (value, unit) in values.items():
+            rows.append(
+                {
+                    "entity_id": f"sensor.number38{VAILLANT_ROLE_SUFFIXES[role]}",
+                    "last_updated": ts,
+                    "state": "HEATING" if value is None else str(value),
+                    "numeric_state": value,
+                    "unit": unit,
+                }
+            )
+    db.upsert_ha_states(rows)

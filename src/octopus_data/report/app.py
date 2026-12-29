@@ -112,6 +112,10 @@ def main() -> None:
                 params["reserve_percent"] = st.number_input(
                     "Backup reserve (%)", 0.0, 100.0, 15.0, 1.0
                 )
+            elif module.name == "heat_pump":
+                params["prefix"] = st.text_input(
+                    "myVAILLANT entity prefix (optional)", ""
+                )
             try:
                 result = module.run(db, params)
             except AnalysisError as exc:

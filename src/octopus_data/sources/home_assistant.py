@@ -1,6 +1,7 @@
 """Home Assistant REST API client (https://www.home-assistant.io/integrations/rest/).
 
-Used to pull sensor history — e.g. Tesla Powerwall entities — into DuckDB.
+Used to pull sensor history — e.g. Tesla Powerwall and myVAILLANT entities —
+into DuckDB.
 Authentication is a long-lived access token created under your HA profile:
 Profile → Security → Long-lived access tokens.
 """
