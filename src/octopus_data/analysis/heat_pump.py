@@ -211,8 +211,9 @@ class HeatPump(AnalysisModule):
                     title=f"Recovered units for {inferred_units} history rows",
                     detail=(
                         "Home Assistant omitted unit metadata from these rows; "
-                        "the entity's other readings supplied it. Run an explicit "
-                        "sync-ha --from backfill to replace the reduced rows."
+                        "the entity's other readings supplied it. An explicit "
+                        "sync-ha --from backfill adds full-metadata rows without "
+                        "deleting existing local history."
                     ),
                     severity="warning",
                 )
@@ -317,7 +318,7 @@ class HeatPump(AnalysisModule):
                 "Not enough usable myVAILLANT counter history ("
                 + "; ".join(problems)
                 + "). Re-run 'octopus sync-ha --entities vaillant --from "
-                f"{start.date()} --days {days}' to replace reduced history "
+                f"{start.date()} --days {days}' to refresh reduced history "
                 "rows, and check that the myPyllant energy sensors are "
                 "updating in Home Assistant."
             )

@@ -443,18 +443,17 @@ octopus analyse heat_pump --days 30 --set prefix=number38
 
 **If you see `unknown_units`, `NaN`, or a flat zero report:** versions before
 0.8.1 could import reduced Home Assistant history with missing units and
-synthetic readings at daily chunk boundaries. After upgrading, replace that
-history with one explicit backfill (choose a start date within HA Recorder's
-retention):
+synthetic readings at daily chunk boundaries. After upgrading, refresh it with
+one explicit backfill (choose a start date within HA Recorder's retention):
 
 ```powershell
 octopus sync-ha --entities vaillant --from 2026-11-29 --days 30
 octopus analyse heat_pump --days 30
 ```
 
-An explicit `--from` backfill replaces each selected entity's existing rows in
-the fetched range only after the download succeeds. The analysis can recover
-missing units from other readings, but a backfill is still recommended. If the
+An explicit `--from` backfill merges freshly downloaded rows without deleting
+existing local history. The analysis can recover missing units from other
+readings, but a backfill is still recommended to add full-metadata rows. If the
 counters remain flat or sparse, check their **last updated** times in Home
 Assistant, update myPyllant, and check for Vaillant API quota or service
 warnings; flat counters are not reported as proof of zero consumption.

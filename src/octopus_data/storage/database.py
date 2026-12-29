@@ -329,15 +329,6 @@ class Database:
     def upsert_ha_states(self, rows: Iterable[dict]) -> int:
         return self._upsert("ha_states", HA_STATE_COLUMNS, rows)
 
-    def delete_ha_states(
-        self, entity_id: str, start: datetime, end: datetime
-    ) -> None:
-        self._conn.execute(
-            "DELETE FROM ha_states WHERE entity_id = ? "
-            "AND last_updated >= ? AND last_updated <= ?",
-            (entity_id, start, end),
-        )
-
     def upsert_tesla_battery_level(self, rows) -> int:
         return self._upsert("tesla_battery_level", TESLA_BATTERY_LEVEL_COLUMNS, rows)
 

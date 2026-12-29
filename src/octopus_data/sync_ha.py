@@ -161,8 +161,6 @@ def _sync_entity(
                 max(high_water, last_updated) if high_water else last_updated
             )
         chunk_start = chunk_end
-    if backfill_from is not None:
-        db.delete_ha_states(entity_id, period_from, now)
     count = db.upsert_ha_states(rows)
     db.set_high_water(sync_key, high_water or now)
     logger.info(

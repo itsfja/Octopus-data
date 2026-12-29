@@ -120,7 +120,7 @@ def test_backfill_from_overrides_high_water(db: Database) -> None:
     assert client.calls[0][1] == backfill
 
 
-def test_explicit_backfill_replaces_reduced_history(db: Database) -> None:
+def test_explicit_backfill_preserves_local_history(db: Database) -> None:
     db.upsert_ha_states(
         [
             {
@@ -151,9 +151,9 @@ def test_explicit_backfill_replaces_reduced_history(db: Database) -> None:
     )
 
     assert result.states == 1
-    assert db.query("SELECT state, numeric_state, unit FROM ha_states") == [
-        ("2", 2.0, "Wh")
-    ]
+    assert db.query(
+        "SELECT state, numeric_state, unit FROM ha_states ORDER BY last_updated"
+    ) == [("1", 1.0, None), ("2", 2.0, "Wh")]
 
 
 def test_failed_backfill_preserves_existing_history(db: Database) -> None:
