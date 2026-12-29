@@ -98,6 +98,24 @@ def test_missing_folder_raises(tmp_path) -> None:
             import_folder(db, tmp_path / "nope")
 
 
+def test_nested_site_folder_is_discovered(tmp_path) -> None:
+    top = write_folder(tmp_path)
+    nested = tmp_path / "Powerwall data" / "Powerwall"
+    nested.mkdir(parents=True)
+    for file in top.iterdir():
+        file.rename(nested / file.name)
+    top.rmdir()
+
+    with Database(tmp_path / "t.duckdb") as db:
+        result = import_folder(db, tmp_path / "Powerwall data")
+
+        assert result.battery_level == 2
+        assert result.power == 2
+        assert result.energy == 1
+        assert result.outages == 1
+        assert result.site_keys == 5
+
+
 def test_partial_folder(tmp_path) -> None:
     folder = tmp_path / "partial"
     folder.mkdir()

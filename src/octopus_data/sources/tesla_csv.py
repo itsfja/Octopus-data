@@ -11,6 +11,9 @@ Expected folder contents (all optional except at least one CSV):
 
 Timestamps may mix UTC offsets (``+01:00``) and ``Z``; all are normalised to
 UTC. Imports are idempotent (primary-key upserts).
+
+Files are searched **recursively**, because powerwall-history writes into a
+site-named subfolder (``Powerwall data/<site name>/``).
 """
 
 from __future__ import annotations
@@ -62,6 +65,10 @@ def _read_csv(path: Path) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
+def _find_files(folder: Path, filename: str) -> list[Path]:
+    return sorted(path for path in folder.rglob(filename) if path.is_file())
+
+
 def _timestamps(frame: pd.DataFrame, column: str = "timestamp") -> pd.Series:
     return pd.to_datetime(frame[column], utc=True, format="mixed")
 
@@ -72,8 +79,7 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
         raise FileNotFoundError(f"Tesla download folder not found: {folder}")
     result = TeslaImportResult()
 
-    site_info = folder / "site_info.json"
-    if site_info.exists():
+    for site_info in _find_files(folder, "site_info.json"):
         with site_info.open(encoding="utf-8") as handle:
             info = json.load(handle)
         rows = [
@@ -81,10 +87,9 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
             for key in SITE_KEYS
             if key in info
         ]
-        result.site_keys = db.upsert_tesla_site(rows)
+        result.site_keys += db.upsert_tesla_site(rows)
 
-    battery_level = folder / "battery_level_15min.csv"
-    if battery_level.exists():
+    for battery_level in _find_files(folder, "battery_level_15min.csv"):
         frame = _read_csv(battery_level)
         frame = pd.DataFrame(
             {
@@ -92,10 +97,9 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
                 "soe": pd.to_numeric(frame["soe"], errors="coerce"),
             }
         )
-        result.battery_level = db.upsert_tesla_battery_level(frame)
+        result.battery_level += db.upsert_tesla_battery_level(frame)
 
-    power = folder / "power_5min.csv"
-    if power.exists():
+    for power in _find_files(folder, "power_5min.csv"):
         frame = _read_csv(power)
         data: dict[str, object] = {"ts": _timestamps(frame)}
         for source, target in POWER_COLUMN_MAP.items():
@@ -103,10 +107,9 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
                 data[target] = pd.to_numeric(frame[source], errors="coerce") / 1000.0
             else:
                 data[target] = None
-        result.power = db.upsert_tesla_power(pd.DataFrame(data))
+        result.power += db.upsert_tesla_power(pd.DataFrame(data))
 
-    energy = folder / "energy.csv"
-    if energy.exists():
+    for energy in _find_files(folder, "energy.csv"):
         frame = _read_csv(energy)
         data: dict[str, object] = {"ts": _timestamps(frame)}
         for column in ENERGY_COMPONENTS:
@@ -114,10 +117,9 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
                 data[column] = pd.to_numeric(frame[column], errors="coerce")
             else:
                 data[column] = None
-        result.energy = db.upsert_tesla_energy(pd.DataFrame(data))
+        result.energy += db.upsert_tesla_energy(pd.DataFrame(data))
 
-    outages = folder / "outages.csv"
-    if outages.exists():
+    for outages in _find_files(folder, "outages.csv"):
         frame = _read_csv(outages)
         data = {
             "start_ts": pd.to_datetime(frame["start"], utc=True, format="mixed"),
@@ -126,7 +128,7 @@ def import_folder(db: Database, folder: str | Path) -> TeslaImportResult:
                 frame["duration_minutes"], errors="coerce"
             ),
         }
-        result.outages = db.upsert_tesla_outages(pd.DataFrame(data))
+        result.outages += db.upsert_tesla_outages(pd.DataFrame(data))
 
     logger.info("Tesla import complete: %s", result)
     return result

@@ -261,6 +261,17 @@ def test_import_tesla_missing_folder(
     assert "not found" in capsys.readouterr().err
 
 
+def test_import_tesla_no_files_found(
+    clean_env: None, capsys: pytest.CaptureFixture[str], tmp_path
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    assert main(["import-tesla", str(empty)]) == 2
+
+    assert "no recognised Tesla files found" in capsys.readouterr().err
+
+
 def test_sync_ha_requires_config(
     clean_env: None, capsys: pytest.CaptureFixture[str]
 ) -> None:

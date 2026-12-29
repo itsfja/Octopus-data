@@ -297,6 +297,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{result.power} power rows, {result.energy} energy rows, "
             f"{result.outages} outages, {result.site_keys} site keys"
         )
+        if not any(
+            (
+                result.battery_level,
+                result.power,
+                result.energy,
+                result.outages,
+                result.site_keys,
+            )
+        ):
+            print(
+                f"warning: no recognised Tesla files found under {args.folder} "
+                "(searched recursively). Expected battery_level_15min.csv, "
+                "power_5min.csv, energy.csv, outages.csv or site_info.json — "
+                "check the folder contains the site subfolder from the download.",
+                file=sys.stderr,
+            )
+            return 2
         return 0
 
     if args.command == "sync-ha":
